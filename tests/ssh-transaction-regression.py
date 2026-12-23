@@ -146,6 +146,48 @@ class ConfirmationTests(unittest.TestCase):
         self.w.cleanup.assert_not_called()
 
 
+class LiveVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.w = worker()
+        self.state = {'connection': '192.0.2.1 1000 192.0.2.2 22', 'ports': ['64400'],
+                      'service': 'ssh.service', 'desired': {'passwordauthentication': 'no'}, 'firewall': None}
+        self.policy = {'port': ['64400'], 'passwordauthentication': ['no']}
+        self.w.effective = Mock(return_value=self.policy)
+        self.w.root_authentication_available = Mock()
+        self.w.preflight_service = Mock(return_value='ssh.service')
+        self.stream = Mock(recv=Mock(return_value=b'SSH-'))
+        self.stream.__enter__ = Mock(return_value=self.stream)
+        self.stream.__exit__ = Mock(return_value=False)
+
+    def invoke(self, **connect):
+        clock = iter(range(0, 1000, 5))
+        with patch('socket.create_connection', **connect) as create, \
+                patch.object(self.w.time, 'monotonic', side_effect=lambda: next(clock)), \
+                patch.object(self.w.time, 'sleep'):
+            self.w.verify_live(self.state)
+        return create
+
+    def test_new_port_must_answer(self):
+        create = self.invoke(return_value=self.stream)
+        create.assert_called_once_with(('192.0.2.2', 64400), timeout=3)
+
+    def test_listener_may_need_a_moment(self):
+        self.invoke(side_effect=[ConnectionRefusedError(), self.stream])
+
+    def test_silent_port_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.invoke(side_effect=ConnectionRefusedError())
+
+    def test_policy_or_login_failure_is_rejected(self):
+        self.policy['passwordauthentication'] = ['yes']
+        with self.assertRaises(ValueError):
+            self.invoke(return_value=self.stream)
+        self.policy['passwordauthentication'] = ['no']
+        self.w.root_authentication_available.side_effect = ValueError('no login method')
+        with self.assertRaises(ValueError):
+            self.invoke(return_value=self.stream)
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.w = worker()

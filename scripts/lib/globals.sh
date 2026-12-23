@@ -1,6 +1,6 @@
 #!/bin/bash
 
-sh_v="1.2.0"
+sh_v="1.2.1"
 
 gl_hui='\e[37m'
 

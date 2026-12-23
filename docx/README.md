@@ -42,7 +42,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | 6 | 第三方工具 | vim、cpcat、Ctrl+D、starship、bat、btop、tree、ripgrep、fd、fzf、ble.sh、yazi、ncdu、NextTrace、iperf3 的安装 / 卸载 |
 | 7 | 编程工具 | Python、npm、Node.js、Bun、uv、git、ClaudeCode、Codex 的安装 / 卸载 |
 | 8 | Docker 管理 | 安装、状态、容器、镜像、网络、卷、清理、镜像源、daemon.json、Compose 自动更新、IPv6、备份 / 迁移 / 还原、卸载 |
-| 9 | SSH 管理 | 端口、密码 / 密钥登录、安全配置、公钥私钥、编辑 sshd_config（事务化，需新连接确认） |
+| 9 | SSH 管理 | 端口、密码 / 密钥登录、安全配置、公钥私钥、编辑 sshd_config（事务化；改端口、开启密码、关闭密钥等需新连接确认） |
 | 10 | UFW 管理 | 安装（先放行 SSH 端口）、卸载、开放 / 删除端口 |
 | 11 | Nginx + 域名管理 | acme.sh 证书（HTTP / TLS / DNS 验证）、Nginx 站点、测试页、本地备份 / 恢复、证书迁移 |
 | 12 | fail2ban 管理 | 安装并按当前 SSH 端口配置 sshd jail、卸载、检查修正 |
@@ -104,7 +104,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 
 ### 使用要点
 
-- **SSH**：修改先写入候选配置并启动 180 秒回滚计时，必须从新连接执行 `d ssh-confirm TOKEN`，否则自动恢复。Ubuntu 22.10+ 默认的 `ssh.socket` 会在确认后切换为常规 `ssh.service`。安全配置只在 UFW 已启用时联动放行新端口；fail2ban 运行中不允许改端口。
+- **SSH**：修改先写入候选配置并启动 180 秒回滚计时，必须从新连接执行 `d ssh-confirm TOKEN`，否则自动恢复。一键配置、禁用密码登录、开启密钥登录例外：自动验证通过后直接生效，不需要二次确认；脚本无法检测云安全组和你本地是否持有私钥，操作后请保留当前会话并新开连接测试。Ubuntu 22.10+ 默认的 `ssh.socket` 会在确认后切换为常规 `ssh.service`。安全配置只在 UFW 已启用时联动放行新端口；fail2ban 运行中不允许改端口。
 - **Docker 备份**（菜单 8-19）：输入 `STOP_BACKUP` 后停止所选容器（Compose 整个项目），保存镜像、可写层、挂载和配置到 `/tmp/docker_backup_*`，再恢复原运行状态；还原需要空目录并输入 `RESTORE`，同名资源拒绝。
 - **Compose 自动更新**（菜单 8-10）：按上海时间错峰拉取，镜像变化才重建并等待健康，失败恢复原镜像；已停止的服务不启动。
 - **迁移到新服务器**：rclone 菜单 4 恢复 `/root` 下所需目录 → 菜单 5 恢复 Nginx 和证书 → 菜单 6 启动 Compose 项目 → 自行切换 DNS 并验证。

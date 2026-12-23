@@ -732,14 +732,40 @@ def confirm(state, token):
     root_authentication_available(policy)
     if state.get('firewall'):
         firewall_check(state['firewall'], True)
-    cleanup(state)
-    if state.get('kind', 'config') == 'config':
-        # Tells the next toolbox start to re-point Fail2ban at the confirmed port.
-        atomic_write(PENDING.parent / 'ssh-port-confirmed', b'')
+    finish(state)
     print('SSH 变更已确认生效。')
 
 
-def apply(changes, edited=None, base_hash=None, key_line=None, enable_ufw=False, open_ports=()):
+def finish(state):
+    cleanup(state)
+    if state.get('kind', 'config') == 'config':
+        # Tells the toolbox to re-point Fail2ban at the port now in effect.
+        atomic_write(PENDING.parent / 'ssh-port-confirmed', b'')
+
+
+def verify_live(state):
+    import socket
+    local = state['connection'].split()[2]
+    policy = effective(CONFIG, connection_context(state['connection'], state['ports'][0]))
+    check_policy(policy, state['desired'])
+    root_authentication_available(policy)
+    for port in policy['port']:
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                with socket.create_connection((local, int(port)), timeout=3) as stream:
+                    if stream.recv(4) == b'SSH-':
+                        break
+            except OSError:
+                pass
+            require(time.monotonic() < deadline, '新配置下 SSH 端口 ' + port + ' 无响应')
+            time.sleep(0.25)
+    require(preflight_service() == state['service'], '验证期间 SSH 服务发生变化')
+    if state.get('firewall'):
+        firewall_check(state['firewall'], True)
+
+
+def apply(changes, edited=None, base_hash=None, key_line=None, enable_ufw=False, open_ports=(), commit=False):
     require(not PENDING.exists() and not PENDING.is_symlink(), 'An earlier SSH transaction still requires confirmation or recovery')
     require(not UNIT.exists() and not UNIT.is_symlink() and not WANTED.exists() and not WANTED.is_symlink(),
             'Recovery unit paths are already occupied; no existing units were changed')
@@ -839,6 +865,8 @@ def apply(changes, edited=None, base_hash=None, key_line=None, enable_ufw=False,
         atomic_write(target, text.encode(), *state['metadata'])
         command('/usr/bin/systemctl', 'reload', service)
         require(settled_service(service).get('ActiveState') == 'active', 'SSH reload did not leave the service active')
+        if commit:
+            verify_live(state)
     except BaseException:
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(signum, signal.SIG_IGN)
@@ -847,6 +875,10 @@ def apply(changes, edited=None, base_hash=None, key_line=None, enable_ufw=False,
         except BaseException as error:
             print('Recovery incomplete; private recovery state retained at ' + str(PENDING) + ': ' + str(error), file=sys.stderr)
         raise
+    if commit:
+        finish(state)
+        print('SSH 变更已自动验证并生效，当前端口: ' + ','.join(policy['port']) + '，无需二次确认。')
+        return
     print('SSH 变更已应用，等待确认。请在 180 秒内新开一个终端，用端口 ' + ','.join(state['ports']) +
           ' 重新登录，输入 d 并按提示确认（或执行 d ssh-confirm ' + token + '）。')
     print('不确认时，180 秒后或下次重启会自动恢复原配置；当前连接不受影响，请不要关闭。')
@@ -879,6 +911,9 @@ def main(arguments):
                 require(len(args) == 3, 'Expected public-key line and original hash')
                 apply([], key_line=args[1], base_hash=args[2])
             else:
+                commit = bool(args and args[0] == '--commit')
+                if commit:
+                    args = args[1:]
                 enable = bool(args and args[0] == '--ufw')
                 if enable:
                     args = args[1:]
@@ -888,7 +923,7 @@ def main(arguments):
                     opened.append(args[1])
                     args = args[2:]
                 require(args and len(args) % 2 == 0, 'Expected SSH option/value pairs')
-                apply(list(zip(args[::2], args[1::2])), enable_ufw=enable, open_ports=opened)
+                apply(list(zip(args[::2], args[1::2])), enable_ufw=enable, open_ports=opened, commit=commit)
         else:
             require(len(arguments) == 2, 'A transaction token is required')
             state = load_state()
@@ -977,6 +1012,14 @@ ssh_transaction_apply() (
     ssh_transaction_program > "$program" || return 1
     /usr/bin/python3 -I "$program" apply "$@"
 )
+
+# For changes that take effect without a confirming login: the transaction verifies
+# the live service itself and still rolls back on any failure.
+ssh_transaction_commit() {
+	ssh_transaction_apply --commit "$@" || return 1
+	echo "请保留当前会话，新开终端用密钥登录测试；云厂商安全组需自行放行 SSH 端口。"
+	fail2ban_sync_after_confirm
+}
 
 ssh_config_edit() (
     umask 077
@@ -1090,7 +1133,7 @@ ssh_config_manager() {
 				echo "1. 禁用密码登录    2. 开启密码登录"
 				read -e -p "请选择: " mode || return 1
 				case "$mode" in
-					1) ssh_transaction_apply PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no ;;
+					1) ssh_transaction_commit PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no ;;
 					2) ssh_transaction_apply PasswordAuthentication yes KbdInteractiveAuthentication yes PermitRootLogin yes ;;
 					*) echo "无效的输入，未修改 SSH。" ;;
 				esac
@@ -1102,7 +1145,7 @@ ssh_config_manager() {
 					1)
 						read -e -p "请粘贴公钥（可直接回车跳过）: " public_key || return 1
 						if [ -n "$public_key" ] && ! ssh_add_public_key "$public_key"; then break_end; continue; fi
-						ssh_transaction_apply PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys
+						ssh_transaction_commit PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys
 						;;
 					2) ssh_transaction_apply PubkeyAuthentication no ;;
 					*) echo "无效的输入，未修改 SSH。" ;;
@@ -1127,7 +1170,7 @@ ssh_config_manager() {
 						echo "以上端口不放行，之后可在 UFW 管理中放行。"
 					fi
 				fi
-				ssh_transaction_apply --ufw "${open_args[@]}" Port "$new_port" PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password
+				ssh_transaction_commit --ufw "${open_args[@]}" Port "$new_port" PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password
 				;;
 			5) ssh_key_manager; continue ;;
 			6) ssh_config_edit ;;

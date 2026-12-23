@@ -101,7 +101,7 @@
 
 ## 9 SSH 管理
 
-所有修改经 `ssh_transaction_apply`：候选配置 `sshd -t` 校验 → 启动 180 秒回滚定时器与开机恢复单元 → 原子写入 → `systemctl reload ssh` → 从新连接执行 `d ssh-confirm TOKEN`。`ssh.socket` 启用时先确认切换为 `ssh.service`（`disable --now ssh.socket` → `daemon-reload` → `restart ssh.service`）。
+所有修改经 `ssh_transaction_apply`：候选配置 `sshd -t` 校验 → 启动 180 秒回滚定时器与开机恢复单元 → 原子写入 → `systemctl reload ssh` → 从新连接执行 `d ssh-confirm TOKEN`。选项 4 一键配置、选项 2 禁用密码、选项 3 开启密钥无需二次确认：重载后自动校验生效策略、root 公钥、SSH 端口响应和 UFW 规则，通过即生效，失败立即回滚。`ssh.socket` 启用时先确认切换为 `ssh.service`（`disable --now ssh.socket` → `daemon-reload` → `restart ssh.service`）。
 
 | 选项 | 写入的配置 |
 |---|---|

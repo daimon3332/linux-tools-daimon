@@ -33,6 +33,7 @@ send_stats() { :; }
 ssh_current_ports() { echo 22; }
 sshd() { printf '%s\n' 'passwordauthentication no' 'pubkeyauthentication yes'; }
 ssh_public_key_valid() { return 1; }
+ssh_transaction_commit() { printf 'commit %s\n' "$*" >> "$TRACE"; return "${TXN_RC:-0}"; }
 ssh_transaction_apply() { printf 'transaction %s\n' "$*" >> "$TRACE"; return "${TXN_RC:-0}"; }
 passwd() { echo passwd >> "$TRACE"; return "${PASSWD_RC:-0}"; }
 sed() { echo unsafe-sed >> "$TRACE"; return 90; }
@@ -55,16 +56,16 @@ command() {
         extra = ("validate_tcp_port() { return 0; }; install() { echo unsafe-install >> \"$TRACE\"; return 90; }; "
                  "daimon_require_cmd() { echo require-$1 >> \"$TRACE\"; }; ssh_one_click_blocked_ports() { :; }")
         _, trace = self.invoke('4\n\n64400\n0\n', extra=extra)
-        self.assertEqual(trace, ['require-ufw', 'transaction --ufw Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
+        self.assertEqual(trace, ['require-ufw', 'commit --ufw Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
 
     def test_one_click_offers_to_open_listening_ports(self):
         extra = ("validate_tcp_port() { return 0; }; daimon_require_cmd() { :; }; "
                  "ssh_one_click_blocked_ports() { printf '%s\\n' 80/tcp 443/tcp; }")
         result, trace = self.invoke('4\n\n64400\nn\n0\n', extra=extra)
         self.assertIn('80/tcp', result.stdout)
-        self.assertEqual(trace, ['transaction --ufw Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
+        self.assertEqual(trace, ['commit --ufw Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
         _, trace = self.invoke('4\n\n64400\n\n0\n', extra=extra)
-        self.assertEqual(trace, ['transaction --ufw --open 80/tcp --open 443/tcp Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
+        self.assertEqual(trace, ['commit --ufw --open 80/tcp --open 443/tcp Port 64400 PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no PermitRootLogin prohibit-password'])
 
     def test_one_click_stops_when_ufw_cannot_be_installed(self):
         extra = "validate_tcp_port() { return 0; }; daimon_require_cmd() { return 1; }; ssh_one_click_blocked_ports() { :; }"
@@ -88,7 +89,7 @@ command() {
     def test_password_disable_is_one_transaction(self):
         result, trace = self.invoke('2\n1\n0\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(trace, ['transaction PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no'])
+        self.assertEqual(trace, ['commit PasswordAuthentication no KbdInteractiveAuthentication no PermitEmptyPasswords no'])
 
 
     def test_password_enable_is_one_transaction(self):
@@ -97,7 +98,7 @@ command() {
 
     def test_key_enable_without_new_key(self):
         _, trace = self.invoke('3\n1\n\n0\n')
-        self.assertEqual(trace, ['transaction PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys'])
+        self.assertEqual(trace, ['commit PubkeyAuthentication yes AuthorizedKeysFile .ssh/authorized_keys'])
 
     def test_key_disable_is_one_transaction(self):
         _, trace = self.invoke('3\n2\n0\n')
