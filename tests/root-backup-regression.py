@@ -85,8 +85,8 @@ class CheckRetries(unittest.TestCase):
         base=pathlib.Path(__file__).resolve().parents[1]/'.tmp'
         base.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=base) as directory:
-            for failures,guard,kind,code,expected,calls in ((1,0,'root',5,0,2),(9,0,'root',5,5,3),(1,1,'root',5,1,1),(9,0,'emby',5,5,1),(9,0,'root',143,143,1),(9,0,'root',7,7,1)):
-                with self.subTest(failures=failures,guard=guard,kind=kind):
+            for failures,guard,code,expected,calls in ((1,0,5,0,2),(9,0,5,5,3),(1,1,5,1,1),(9,0,143,143,1),(9,0,7,7,1)):
+                with self.subTest(failures=failures,guard=guard):
                     log=pathlib.Path(directory)/'retry.log'
                     log.write_text('ERROR: throttledRequest: trying again in 2m0s\n')
                     setup='''calls=0; waited=0
@@ -96,7 +96,7 @@ verify_backup_state() { return "$GUARD"; }
 sleep() { waited=$((waited+$1)); }
 '''
                     script=setup+function('checked_transfer')+'\nchecked_transfer source target; rc=$?\necho "$rc $calls $waited"\n'
-                    env=dict(os.environ,FAILURES=str(failures),FAIL_CODE=str(code),GUARD=str(guard),TASK_KIND=kind,LOG_FILE=str(log))
+                    env=dict(os.environ,FAILURES=str(failures),FAIL_CODE=str(code),GUARD=str(guard),LOG_FILE=str(log))
                     result=subprocess.run(['bash','-c',script],env=env,capture_output=True,text=True,timeout=10)
                     self.assertEqual(result.returncode,0,result.stderr)
                     rc,count,waited=map(int,result.stdout.split())
@@ -364,6 +364,7 @@ if args[0]=='lsjson':
   print(json.dumps([{'Path':'files/'+str(n)+'x'*120,'Size':1,'IsDir':False} for n in range(35000)]))
  else:
   entries=[{'Path':'data.sqlite','Size':1,'IsDir':False,'ModTime':'2026-01-01T00:00:00Z','Hashes':{'sha1':'x'}}]
+  if mode=='collision': entries+=[{'Path':n+'/f','Size':1,'IsDir':False} for n in ('Media','media')]
   if mode in ('rotating-config','rotating-history') and '/.config/rclone/rclone.conf' not in args:
    entries.append({'Path':'.config/rclone/rclone.conf','Size':14,'IsDir':False})
   if mode=='rotating-history' and '/.bash_history' not in args:
@@ -416,6 +417,14 @@ else: sys.exit(99)
 
     def execute(self, mode='success', **env):
         return subprocess.run(['bash',str(self.task)], env=dict(self.env,MODE=mode,**env),capture_output=True,text=True,timeout=50)
+
+    def test_case_collision_stops_before_sync(self):
+        result = self.execute('collision')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('CASE_COLLISION', result.stdout+result.stderr+''.join(p.read_text() for p in (self.work/'logs').glob('*')))
+        calls = (self.work/'calls').read_text()
+        self.assertNotIn('rclone sync', calls)
+        self.assertNotIn('docker stop', calls)
 
     def test_success_starts_database_first_and_cleans_work(self):
         result=self.execute()

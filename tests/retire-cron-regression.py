@@ -73,7 +73,7 @@ server_retire_remove_cron_path /root/linux-daimon/backup-sh/task.sh
         self.assertEqual(self.cron.read_text(), keep)
 
     def test_shanghai_runner_removed(self):
-        line = '* * * * * [ "$(TZ=Asia/Shanghai date +\\%H:\\%M)" = "05:45" ] && [ "$(TZ=Asia/Shanghai date +\\%w)" = "0" ] && /bin/bash ' + RUNNER + ' emby ' + TARGET + ' >> /var/log/job.log 2>&1\n'
+        line = '* * * * * [ "$(TZ=Asia/Shanghai date +\\%H:\\%M)" = "05:45" ] && [ "$(TZ=Asia/Shanghai date +\\%w)" = "0" ] && /bin/bash ' + RUNNER + ' root ' + TARGET + ' >> /var/log/job.log 2>&1\n'
         self.assertEqual(self.invoke(line + '0 1 * * * /srv/keep\n').returncode, 0)
         self.assertEqual(self.cron.read_text(), '0 1 * * * /srv/keep\n')
 

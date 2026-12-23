@@ -27,8 +27,8 @@ class Selection(unittest.TestCase):
 crontab_sync_get_item_by_number() {
     local files=() n
     for n in a b c; do [ ! -f "$WORK/$n" ] || files+=("$WORK/$n"); done
-    [ "$1" -ge 7 ] && [ "$1" -lt "$((7+${#files[@]}))" ] || return 1
-    printf 'custom|%s|cron\n' "${files[$(($1-7))]}"
+    [ "$1" -ge 6 ] && [ "$1" -lt "$((6+${#files[@]}))" ] || return 1
+    printf 'custom|%s|cron\n' "${files[$(($1-6))]}"
 }
 crontab_sync_remove_one() {
     printf '%s\n' "${1##*/}" >> "$WORK/calls"
@@ -46,22 +46,22 @@ crontab_sync_handle_numbers "$ACTION" "$SELECTION"
             return result.returncode, calls
 
     def test_frozen_number_mapping(self):
-        self.assertEqual(self.check_selection('7 8'), (0, ['a', 'b']))
+        self.assertEqual(self.check_selection('6 7'), (0, ['a', 'b']))
 
     def test_duplicate_is_not_reindexed(self):
-        self.assertEqual(self.check_selection('7 7'), (0, ['a']))
+        self.assertEqual(self.check_selection('6 6'), (0, ['a']))
 
     def test_invalid_selection_has_no_mutations(self):
-        rc, calls = self.check_selection('7 99')
+        rc, calls = self.check_selection('6 99')
         self.assertNotEqual(rc, 0)
         self.assertEqual(calls, [])
 
     def test_failure_is_not_hidden(self):
-        rc, _ = self.check_selection('7 8', failed='a')
+        rc, _ = self.check_selection('6 7', failed='a')
         self.assertNotEqual(rc, 0)
 
     def test_unknown_action_has_no_mutations(self):
-        rc, calls = self.check_selection('7', action='typo')
+        rc, calls = self.check_selection('6', action='typo')
         self.assertNotEqual(rc, 0)
         self.assertEqual(calls, [])
 

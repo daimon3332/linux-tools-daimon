@@ -31,7 +31,7 @@
 - 只按 `ipinfo.io` 的 `country` 判断：`CN` 走国内源，其他（含 `HK`）走国外源。DNS、Docker、GitHub 下载、starship 都遵守。
 - 国内 GitHub 代理顺序：`ghfast.top` → `ghproxy.net` → `testingcf.jsdelivr.net` → 直连。代理不转发 REST API 和 `github.com/<用户>.keys`。
 - 普通文件用 `daimon_download_to`；第三方脚本用 `daimon_run_cached_script` / `daimon_exec_cached_script`，缓存到 `/root/linux-daimon/daimon`。
-- 第三方脚本内部可能再次访问 GitHub，外层代理不一定生效。例如国内 starship 直接下载 release 包，不走官方脚本。
+- 第三方脚本内部可能再次访问 GitHub，外层代理不一定生效。
 - 下载或校验失败必须停止当前功能。
 
 ## 5. 安装与卸载
@@ -56,14 +56,7 @@
 - `sshd_config.d` 中靠前的文件会覆盖主配置，判断状态以 `sshd -T` 为准。
 - 不保存或恢复整套防火墙规则，只处理带 `daimon` 标记的规则。
 
-## 8. 服务
-
-- Docker：Compose 自动更新按项目去重，cron 时间错开。
-- 证书目录为 `/root/domain/<域名首段>`；该目录已被其他域名占用时用完整域名。
-- Bitwarden：配置后验证 `[BitwardenBackup]`；备份检查 `upload backup file to storage system`；还原前按时间倒序列出备份。
-- crontab 同步脚本放在 `/root/linux-daimon/backup-sh`，日志在 `/var/log/rclone`。
-
-## 9. 文档
+## 8. 文档
 
 - `docx/README.md` 按菜单顺序说明功能，工具表格的编号和名称必须与菜单一致，并维护“第三方脚本引用”表（只列会被执行的外部脚本）。
 - `docx/COMMANDS.md` 说明每个选项背后的核心命令。

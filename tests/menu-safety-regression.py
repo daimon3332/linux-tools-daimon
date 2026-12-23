@@ -81,12 +81,15 @@ ENGINE=gone; docker_uninstall_environment
 class UserCronScripts(Base):
     def test_only_generated_scripts_are_regenerated(self):
         (self.work / 'mine.sh').write_bytes(b'#!/bin/bash\necho mine\n')
-        (self.work / 'made.sh').write_bytes(b'#!/bin/bash\n# DAIMON_CHAIN_BACKUP_VERSION=1\n')
+        (self.work / 'made.sh').write_bytes(b'#!/bin/bash\n# DAIMON_CHAIN_BACKUP_VERSION=1\nTASK_KIND="root"\n')
+        # A generated script of a kind this version cannot write must be kept.
+        (self.work / 'old.sh').write_bytes(b'#!/bin/bash\n# DAIMON_CHAIN_BACKUP_VERSION=1\nTASK_KIND="other"\n')
         result = self.run_bash(['crontab_sync_user_script', 'crontab_sync_script_content_ok'], r'''
 crontab_sync_user_script custom "$WORK/mine.sh" || exit 1
 crontab_sync_script_content_ok custom "$WORK/mine.sh" || exit 2
 crontab_sync_user_script custom "$WORK/made.sh" && exit 3
 crontab_sync_user_script root "$WORK/mine.sh" && exit 4
+crontab_sync_user_script custom "$WORK/old.sh" || exit 5
 exit 0
 ''')
         self.assertEqual(result.returncode, 0, result.stderr)

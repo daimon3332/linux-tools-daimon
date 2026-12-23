@@ -260,7 +260,7 @@ crontab_sync_log_manager() {
 		read -e -p "请输入你的选择: " choice || return 1
 		case "$choice" in
 			1) filter="" ;;
-			2) read -e -p "任务名（如 root、emby、bitwarden）: " filter || return 1 ;;
+			2) read -e -p "任务名（如 root、bitwarden）: " filter || return 1 ;;
 			3|4|5)
 				read -e -p "请输入记录编号（1-15）: " number || return 1
 				record=$(crontab_sync_log_pick "$number" "$filter") || { echo "记录不存在"; break_end; continue; }
@@ -320,7 +320,7 @@ else:
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() == '29cbcb44c60876dbd5b77eeb6a95790623e657cf9a6c67da5f34fc356a2e9282' or (b'# DAIMON_CHAIN_BACKUP_VERSION=' in data and b'TASK_KIND="root"\n' in data):
             names.append(path.stem)
-if len(names) != 1 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', names[0]) or names[0] in ('Root_Backup', 'Emby', 'Emby_Root_Backup'):
+if len(names) != 1 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', names[0]) or names[0] == 'Root_Backup':
     sys.exit('ERROR: Cannot uniquely identify the server backup name; create a server-named root task first')
 print(names[0])
 PY
@@ -337,7 +337,7 @@ crontab_sync_prompt_root_name() {
     read -e -p "请输入此服务器的 /root 备份名称（例如 Oracle-GuLai-4C24G）: " name || return 1
     name=$(basename "$name")
     name=$(printf '%s' "$name" | sed 's/[[:space:]]/_/g; s/[^A-Za-z0-9_.-]/_/g')
-    [ -n "$name" ] && [ "$name" != Root_Backup ] && [ "$name" != Emby ] && [ "$name" != Emby_Root_Backup ] || {
+    [ -n "$name" ] && [ "$name" != Root_Backup ] || {
         echo -e "${gl_hong}服务器备份名称无效${gl_bai}"
         return 1
     }
@@ -372,24 +372,23 @@ assert stage.parent == root and stage.name.startswith('.upgrade.')
 known = {
     '29cbcb44c60876dbd5b77eeb6a95790623e657cf9a6c67da5f34fc356a2e9282': 'root',
     '069e16aeac132d368245114ffa001a87d61b2818443812de59be7eeacb4089ec': 'root',
-    '4558aee3c75b35dd1640e086edd220e85a5c761100c9c27746ee8d2a2f223105': 'emby',
 }
 managed = {}
 for path in root.glob('*.sh'):
     if path.is_symlink():
-        if path.name in ('Root_Backup.sh', 'Emby_Root_Backup.sh'): sys.exit('ERROR: Managed script is a symlink')
+        if path.name == 'Root_Backup.sh': sys.exit('ERROR: Managed script is a symlink')
         continue
     data = path.read_bytes()
     kind = known.get(hashlib.sha256(data).hexdigest())
     if re.search(rb'^# DAIMON_CHAIN_BACKUP_VERSION=\d+$', data, re.M):
-        match = re.search(rb'^TASK_KIND="(root|emby)"$', data, re.M)
-        if not match: sys.exit('ERROR: Invalid managed task header')
-        kind = match[1].decode()
+        # Tasks of a kind this version no longer generates are left as they are.
+        if not re.search(rb'^TASK_KIND="root"$', data, re.M): continue
+        kind = 'root'
     if kind: managed[path] = kind
-    elif path.name in ('Root_Backup.sh', 'Emby_Root_Backup.sh'):
+    elif path.name == 'Root_Backup.sh':
         sys.exit('ERROR: Unknown installed backup template: ' + str(path))
 if not managed:
-    print('BACKUP_UPGRADE no installed root/Emby tasks')
+    print('BACKUP_UPGRADE no installed root tasks')
     sys.exit(0)
 roots = [path for path, kind in managed.items() if kind == 'root' and path.name != 'Root_Backup.sh']
 if len(roots) > 1: sys.exit('ERROR: Multiple server root tasks; identity is ambiguous')
@@ -401,7 +400,7 @@ if marker.exists():
     if name and name != saved: sys.exit('ERROR: Saved server identity conflicts with installed script')
     name = saved
 if any(kind == 'root' for kind in managed.values()):
-    if not name or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) or name in ('Root_Backup', 'Emby', 'Emby_Root_Backup'):
+    if not name or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) or name == 'Root_Backup':
         sys.exit('ERROR: Server backup name is required; no task changed')
     canonical = root / (name + '.sh')
     if canonical.exists() and canonical not in managed: sys.exit('ERROR: Unknown custom script at canonical path')
@@ -485,7 +484,6 @@ crontab_sync_script_file_by_id() {
 		via) echo "$(crontab_sync_backup_dir)/Via_OneDrive_to_Kissska1.sh" ;;
 		nginxdomain) echo "$(crontab_sync_backup_dir)/Nginx_Domain_Local_Backup.sh" ;;
 		root) local name; name=$(crontab_sync_root_name) || return 1; echo "$(crontab_sync_backup_dir)/$name.sh" ;;
-		emby) echo "$(crontab_sync_backup_dir)/Emby_Root_Backup.sh" ;;
 		custom) echo "$(crontab_sync_backup_dir)/$2" ;;
 	esac
 }
@@ -502,7 +500,6 @@ crontab_sync_cron_line_by_id() {
 		via) echo "15 4 * * * /bin/bash $runner via $script_file >> /var/log/rclone/cron_Via_OneDrive_to_Kissska1.log 2>&1" ;;
 		nginxdomain) echo "0 4 * * * /bin/bash $runner nginxdomain $script_file >> /var/log/rclone/cron_Nginx_Domain_Local_Backup.log 2>&1" ;;
 		root) echo "25 4 * * * /bin/bash $runner root $script_file >> /var/log/rclone/cron_Root_Backup.log 2>&1" ;;
-		emby) echo "45 5 * * 0 /bin/bash $runner emby $script_file >> /var/log/rclone/cron_Emby_Root_Backup.log 2>&1" ;;
 		custom)
 			local script_base
 			script_base=$(basename "$script_file" .sh)
@@ -515,7 +512,8 @@ crontab_sync_cron_line_by_id() {
 # "其他脚本" lists every other *.sh in the directory; only those carrying the
 # toolbox header are generated, the rest belong to the user.
 crontab_sync_user_script() {
-	[ "$1" = custom ] && [ -s "$2" ] && ! grep -q '^# DAIMON_CHAIN_BACKUP_VERSION=' "$2"
+	[ "$1" = custom ] && [ -s "$2" ] &&
+		! { grep -q '^# DAIMON_CHAIN_BACKUP_VERSION=' "$2" && grep -qx 'TASK_KIND="root"' "$2"; }
 }
 
 crontab_sync_script_content_ok() {
@@ -548,7 +546,7 @@ crontab_sync_script_content_ok() {
             fi
             return 1
             ;;
-        root|emby|custom)
+        root|custom)
             local stage expected result=1
             stage=$(mktemp -d) || return 1
             expected="$stage/$(basename "$script_file")"
@@ -598,7 +596,6 @@ crontab_sync_builtin_name_by_id() {
 		via) echo "via同步脚本" ;;
 		nginxdomain) echo "域名和nginx配置备份脚本" ;;
 		root) echo "/root Docker一致性备份脚本" ;;
-		emby) echo "Emby目录备份脚本" ;;
 	esac
 }
 
@@ -608,8 +605,7 @@ crontab_sync_builtin_id_by_number() {
 		2) echo "imagebed" ;;
 		3) echo "via" ;;
 		4) echo "nginxdomain" ;;
-		5) echo "emby" ;;
-		6) echo "root" ;;
+		5) echo "root" ;;
 	esac
 }
 
@@ -624,7 +620,6 @@ crontab_sync_custom_files() {
 		! -name 'Via_OneDrive_to_Kissska1.sh' \
 		! -name 'Nginx_Domain_Local_Backup.sh' \
 		! -name 'Root_Backup.sh' \
-		! -name 'Emby_Root_Backup.sh' \
 		-printf '%f\n' 2>/dev/null | sort | { local name; name=$(crontab_sync_root_name 2>/dev/null) || name=''; while IFS= read -r file; do [ "$file" = "$name.sh" ] || printf '%s\n' "$file"; done; }
 }
 
@@ -724,19 +719,14 @@ EOF
 		nginxdomain)
 			rclone_nginx_write_backup_script "$script_file"
 			;;
-		root|emby|custom)
-            local backup_name kind source
-            if [ "$id" = emby ]; then
-                backup_name=Emby; kind=emby; source=/root/emby
-            else
-                backup_name=$(basename "$target" .sh)
-                if [ "$backup_name" = Root_Backup ]; then
-                    backup_name=$(crontab_sync_root_name) || return 1
-                fi
-                [[ "$backup_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [ "$backup_name" != Root_Backup ] || { echo 'ERROR: A persistent server backup name is required' >&2; return 1; }
-                kind=root; source=/root
+		root|custom)
+            local backup_name
+            backup_name=$(basename "$target" .sh)
+            if [ "$backup_name" = Root_Backup ]; then
+                backup_name=$(crontab_sync_root_name) || return 1
             fi
-            printf '#!/bin/bash\n# DAIMON_CHAIN_BACKUP_VERSION=1\nTASK_KIND="%s"\nBACKUP_NAME="%s"\nSRC1="%s"\n' "$kind" "$backup_name" "$source" > "$script_file"
+            [[ "$backup_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [ "$backup_name" != Root_Backup ] || { echo 'ERROR: A persistent server backup name is required' >&2; return 1; }
+            printf '#!/bin/bash\n# DAIMON_CHAIN_BACKUP_VERSION=1\nTASK_KIND="root"\nBACKUP_NAME="%s"\nSRC1="/root"\n' "$backup_name" > "$script_file"
             cat >> "$script_file" <<'EOF'
 set -Eeuo pipefail
 umask 077
@@ -752,7 +742,7 @@ STATE_DIR="$RUNTIME_DIR/daimon-$TASK_KIND"
 STATE_FILE="$STATE_DIR/containers.pending"
 SUCCESS_FILE="$LOG_DIR/${BACKUP_NAME}.last-success"
 PRIMARY_SUCCESS="$LOG_DIR/${BACKUP_NAME}.qq-success"
-if [ "$TASK_KIND" = root ] && [ -z "${DAIMON_RUN_LOG:-}" ]; then
+if [ -z "${DAIMON_RUN_LOG:-}" ]; then
     runner="$(dirname "$(readlink -f "$0")")/.rclone-runner.sh"
     [ -x "$runner" ] || { echo 'ERROR: Missing bounded-log runner; update the installed backup task'; exit 1; }
     exec bash "$runner" root "$0"
@@ -764,43 +754,39 @@ WORK_DIR="" METADATA_ROOT="" PRIMARY_VERIFIED=0 WRITERS_RESUMED=0
 FILTERS=(--exclude '/logs/**' --exclude '**/logs/**' --exclude '/*.log' --exclude '**/*.log'
     --exclude '/.migration-*/**' --exclude '**/.migration-*/**'
     --exclude '/.tmp/**' --exclude '**/.tmp/**')
-if [ "$TASK_KIND" = root ]; then
-    FILTERS+=(--exclude '/.cache/**' --exclude '/.npm/**' --exclude '/.nvm/**' --exclude '/emby/**'
-        --exclude '**/node_modules/**' --exclude '/*.tmp' --exclude '**/*.tmp'
-        --exclude '/*.temp' --exclude '**/*.temp'
-        --exclude '/linux-daimon/backup/nginx-domain/.bundle*'
-        --exclude '/linux-daimon/backup-sh/.upgrade*/**'
-        --exclude '/linux-daimon/rclone-logs/**'
-        --exclude '/linux-daimon/backup/nginx-domain/script-update-*/**'
-        --exclude '/linux-daimon/backup/nginx-domain/challenge-fix-*/**'
-        --exclude '/linux-daimon/backup/nginx-domain/migration_*/**'
-        --exclude '/linux-daimon/backup/nginx-domain/cpa-renew-20260820_112206/**')
-    exclude_file="${DAIMON_ROOT_EXCLUDE_FILE:-$(dirname "$(readlink -f "$0")")/.root-backup.exclude}"
-    if [ -e "$exclude_file" ] || [ -L "$exclude_file" ]; then
-        [ -f "$exclude_file" ] && [ ! -L "$exclude_file" ] || { echo 'ERROR: Unsafe root exclusion file'; exit 1; }
-        while IFS= read -r pattern || [ -n "$pattern" ]; do
-            pattern=${pattern%$'\r'}
-            case "$pattern" in ''|'#'*) continue ;; esac
-            FILTERS+=(--exclude "$pattern")
-        done < "$exclude_file"
-    fi
+FILTERS+=(--exclude '/.cache/**' --exclude '/.npm/**' --exclude '/.nvm/**'
+    --exclude '**/node_modules/**' --exclude '/*.tmp' --exclude '**/*.tmp'
+    --exclude '/*.temp' --exclude '**/*.temp'
+    --exclude '/linux-daimon/backup/nginx-domain/.bundle*'
+    --exclude '/linux-daimon/backup-sh/.upgrade*/**'
+    --exclude '/linux-daimon/rclone-logs/**'
+    --exclude '/linux-daimon/backup/nginx-domain/script-update-*/**'
+    --exclude '/linux-daimon/backup/nginx-domain/challenge-fix-*/**'
+    --exclude '/linux-daimon/backup/nginx-domain/migration_*/**'
+    --exclude '/linux-daimon/backup/nginx-domain/cpa-renew-20260820_112206/**')
+exclude_file="${DAIMON_ROOT_EXCLUDE_FILE:-$(dirname "$(readlink -f "$0")")/.root-backup.exclude}"
+if [ -e "$exclude_file" ] || [ -L "$exclude_file" ]; then
+    [ -f "$exclude_file" ] && [ ! -L "$exclude_file" ] || { echo 'ERROR: Unsafe root exclusion file'; exit 1; }
+    while IFS= read -r pattern || [ -n "$pattern" ]; do
+        pattern=${pattern%$'\r'}
+        case "$pattern" in ''|'#'*) continue ;; esac
+        FILTERS+=(--exclude "$pattern")
+    done < "$exclude_file"
 fi
 NETWORK=(--bwlimit=0 --transfers=4 --checkers=8 --contimeout=30s --timeout=2m --retries=3 --low-level-retries=2
     --log-file="$LOG_FILE" --log-level INFO)
-if [ "$TASK_KIND" = root ]; then
-    backup_transfers=${DAIMON_ROOT_TRANSFERS:-4}
-    backup_checkers=${DAIMON_ROOT_CHECKERS:-8}
-    backup_tps=${DAIMON_ROOT_TPS_LIMIT:-4}
-    [[ "$backup_transfers" =~ ^[1-9][0-9]?$ ]] && [ "$backup_transfers" -le 32 ] &&
-        [[ "$backup_checkers" =~ ^[1-9][0-9]?$ ]] && [ "$backup_checkers" -le 64 ] &&
-        [[ "$backup_tps" =~ ^[1-9][0-9]?$ ]] && [ "$backup_tps" -le 32 ] || {
-        echo 'ERROR: Root transfers/TPS must be 1-32 and checkers 1-64'; exit 1;
-    }
-    NETWORK[1]="--transfers=$backup_transfers"
-    NETWORK[2]="--checkers=$backup_checkers"
-    NETWORK[6]=--low-level-retries=10
-    NETWORK+=(--tpslimit="$backup_tps" --tpslimit-burst=1)
-fi
+backup_transfers=${DAIMON_ROOT_TRANSFERS:-4}
+backup_checkers=${DAIMON_ROOT_CHECKERS:-8}
+backup_tps=${DAIMON_ROOT_TPS_LIMIT:-4}
+[[ "$backup_transfers" =~ ^[1-9][0-9]?$ ]] && [ "$backup_transfers" -le 32 ] &&
+    [[ "$backup_checkers" =~ ^[1-9][0-9]?$ ]] && [ "$backup_checkers" -le 64 ] &&
+    [[ "$backup_tps" =~ ^[1-9][0-9]?$ ]] && [ "$backup_tps" -le 32 ] || {
+    echo 'ERROR: Root transfers/TPS must be 1-32 and checkers 1-64'; exit 1;
+}
+NETWORK[1]="--transfers=$backup_transfers"
+NETWORK[2]="--checkers=$backup_checkers"
+NETWORK[6]=--low-level-retries=10
+NETWORK+=(--tpslimit="$backup_tps" --tpslimit-burst=1)
 
 for tool in flock python3 rclone timeout; do
     command -v "$tool" >/dev/null 2>&1 || { printf 'ERROR: 缺少依赖 %s\n' "$tool" >&2; exit 1; }
@@ -815,7 +801,6 @@ flock -n 9 || { printf '%s\n' "已有 $BACKUP_NAME 备份运行，跳过本次�
 exec 8>"$GLOBAL_LOCK_FILE"
 flock -x 8
 root_services() {
-    [ "$TASK_KIND" = root ] || return 0
     python3 - "$1" "$STATE_DIR/services.pending" "${DAIMON_ROOT_SERVICES_FILE:-$(dirname "$(readlink -f "$0")")/.root-backup.services}" <<'PYSERVICES'
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -905,14 +890,13 @@ PYSERVICES
 }
 
 install -d -m 700 "$STATE_DIR"
-if [ "$TASK_KIND" = root ]; then
-    STATE_DIR="${DAIMON_ROOT_STATE_DIR:-/var/lib/daimon/root-backups/$BACKUP_NAME}"
-    [ ! -L "$STATE_DIR" ] || { echo 'ERROR: Recovery directory is a symlink'; exit 1; }
-    install -d -m 700 "$STATE_DIR"
-    STATE_FILE="$STATE_DIR/containers.pending"
-    root_services reconcile
-    # An old ID-only journal is reconciled only when every surviving container is ready.
-    python3 - "$RUNTIME_DIR/daimon-root/containers.pending" "$STATE_FILE" <<'PYROOT'
+STATE_DIR="${DAIMON_ROOT_STATE_DIR:-/var/lib/daimon/root-backups/$BACKUP_NAME}"
+[ ! -L "$STATE_DIR" ] || { echo 'ERROR: Recovery directory is a symlink'; exit 1; }
+install -d -m 700 "$STATE_DIR"
+STATE_FILE="$STATE_DIR/containers.pending"
+root_services reconcile
+# An old ID-only journal is reconciled only when every surviving container is ready.
+python3 - "$RUNTIME_DIR/daimon-root/containers.pending" "$STATE_FILE" <<'PYROOT'
 import json, os, re, subprocess, sys, time
 from pathlib import Path
 for path in dict.fromkeys(Path(p) for p in sys.argv[1:]):
@@ -975,10 +959,9 @@ for path in dict.fromkeys(Path(p) for p in sys.argv[1:]):
     path.unlink()
     print('RECOVERY_RECONCILED ready=' + str(len(ids)-len(removed)) + ' removed=' + str(len(removed)))
 PYROOT
-fi
 [ ! -e "$STATE_FILE" ] || { printf 'ERROR: 存在待恢复容器清单，确认恢复后再重试: %s\n' "$STATE_FILE" >> "$LOG_FILE"; exit 1; }
 rm -f -- "$SUCCESS_FILE" "$PRIMARY_SUCCESS"
-if [ "$TASK_KIND" = root ] && [ -d "$SRC1/linux-daimon/backup/nginx-domain" ]; then
+if [ -d "$SRC1/linux-daimon/backup/nginx-domain" ]; then
     exec 6>"$SRC1/linux-daimon/backup/nginx-domain/.bundle.lock"
     flock -x 6
 fi
@@ -1023,36 +1006,32 @@ PYHEALTH
 recover_writers() {
     local id state deadline recovery_failed=0 LOG_FILE="$LOG_FILE"
     if [ "$OWNS_STATE" -eq 1 ]; then
-        if [ "$TASK_KIND" = root ]; then
-            # Recovery must remain executable even when the log filesystem fails.
-            LOG_FILE=/dev/null
-        fi
-        if [ "$TASK_KIND" = root ]; then
-            # Start every original writer before waiting for readiness of any writer.
-            while IFS= read -r id; do
-                [ -n "$id" ] || continue
-                if [ -f "${STATE_DIR:-}/dependencies.tsv" ]; then
-                    local dependency
-                    for dependency in $(awk -v id="$id" '$1==id {for(i=2;i<=NF;i++) print $i}' "$STATE_DIR/dependencies.tsv"); do
-                        deadline=$((SECONDS + $(container_recovery_timeout "$dependency")))
-                        while true; do
-                            state=$(container_state "$dependency") || state=""
-                            case "$state" in 'true healthy'|'true none') break ;; esac
-                            [ "$SECONDS" -lt "$deadline" ] || { recovery_failed=1; break; }
-                            sleep 1
-                        done
+        # Recovery must remain executable even when the log filesystem fails.
+        LOG_FILE=/dev/null
+        # Start every original writer before waiting for readiness of any writer.
+        while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            if [ -f "${STATE_DIR:-}/dependencies.tsv" ]; then
+                local dependency
+                for dependency in $(awk -v id="$id" '$1==id {for(i=2;i<=NF;i++) print $i}' "$STATE_DIR/dependencies.tsv"); do
+                    deadline=$((SECONDS + $(container_recovery_timeout "$dependency")))
+                    while true; do
+                        state=$(container_state "$dependency") || state=""
+                        case "$state" in 'true healthy'|'true none') break ;; esac
+                        [ "$SECONDS" -lt "$deadline" ] || { recovery_failed=1; break; }
+                        sleep 1
                     done
-                fi
-                state=$(container_state "$id") || state=""
-                if [ "${state%% *}" != true ]; then
-                    timeout 60s docker start "$id" >> "$LOG_FILE" 2>&1 || recovery_failed=1
-                fi
-            done < "$STATE_FILE"
-            if [ "${1:-}" = start-only ]; then
-                writers_running || return 1
-                WRITERS_RESUMED=1
-                return 0
+                done
             fi
+            state=$(container_state "$id") || state=""
+            if [ "${state%% *}" != true ]; then
+                timeout 60s docker start "$id" >> "$LOG_FILE" 2>&1 || recovery_failed=1
+            fi
+        done < "$STATE_FILE"
+        if [ "${1:-}" = start-only ]; then
+            writers_running || return 1
+            WRITERS_RESUMED=1
+            return 0
         fi
         while IFS= read -r id; do
             [ -n "$id" ] || continue
@@ -1061,11 +1040,11 @@ recover_writers() {
                 timeout 60s docker start "$id" >> "$LOG_FILE" 2>&1 || { recovery_failed=1; continue; }
             fi
             deadline=$((SECONDS + 60))
-            if [ "$TASK_KIND" = root ]; then deadline=$((SECONDS + $(container_recovery_timeout "$id"))); fi
+            deadline=$((SECONDS + $(container_recovery_timeout "$id")))
             while true; do
                 state=$(container_state "$id") || state=""
                 case "$state" in 'true none'|'true healthy') break ;; esac
-                if [ "$SECONDS" -ge "$deadline" ] || { [ "$TASK_KIND" != root ] && [ "$state" != 'true starting' ]; }; then
+                if [ "$SECONDS" -ge "$deadline" ]; then
                     printf 'ERROR: 备份相关容器恢复验证失败: %s (%s)\n' "$id" "$state" >&2
                     recovery_failed=1
                     break
@@ -1138,22 +1117,21 @@ for directory in sys.argv[1:]:
 PYSPACE
 }
 
-if [ "$TASK_KIND" = root ]; then
-    [[ "${DAIMON_RECOVERY_TIMEOUT:-180}" =~ ^[0-9]{1,4}$ ]] &&
-        [ "${DAIMON_RECOVERY_TIMEOUT:-180}" -ge 1 ] && [ "${DAIMON_RECOVERY_TIMEOUT:-180}" -le 3600 ] || exit 1
-    for tool in findmnt realpath tac; do command -v "$tool" >/dev/null || { echo "ERROR: Missing root backup capability: $tool"; exit 1; }; done
-    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else "ERROR: Python 3.9+ required")'
-    WORK_BASE="${DAIMON_BACKUP_WORK_DIR:-/var/tmp/daimon-root-backups}"
-    [ ! -L "$WORK_BASE" ] || { echo 'ERROR: Work directory is a symlink'; exit 1; }
-    install -d -m 700 "$WORK_BASE"
-    root_space_ok
-    if [ "$(findmnt -n -o FSTYPE -T "$WORK_BASE")" = tmpfs ]; then
-        echo 'ERROR: Backup inventory requires a disk-backed work directory'
-        exit 1
-    fi
-    WORK_DIR=$(mktemp -d "$WORK_BASE/run.XXXXXX")
-    printf '%s %s\n' "$$" "$(cat /proc/sys/kernel/random/boot_id)" > "$WORK_DIR/.daimon-work"
-    python3 - "$WORK_BASE" "$WORK_DIR" <<'PYCLEAN'
+[[ "${DAIMON_RECOVERY_TIMEOUT:-180}" =~ ^[0-9]{1,4}$ ]] &&
+    [ "${DAIMON_RECOVERY_TIMEOUT:-180}" -ge 1 ] && [ "${DAIMON_RECOVERY_TIMEOUT:-180}" -le 3600 ] || exit 1
+for tool in findmnt realpath tac; do command -v "$tool" >/dev/null || { echo "ERROR: Missing root backup capability: $tool"; exit 1; }; done
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else "ERROR: Python 3.9+ required")'
+WORK_BASE="${DAIMON_BACKUP_WORK_DIR:-/var/tmp/daimon-root-backups}"
+[ ! -L "$WORK_BASE" ] || { echo 'ERROR: Work directory is a symlink'; exit 1; }
+install -d -m 700 "$WORK_BASE"
+root_space_ok
+if [ "$(findmnt -n -o FSTYPE -T "$WORK_BASE")" = tmpfs ]; then
+    echo 'ERROR: Backup inventory requires a disk-backed work directory'
+    exit 1
+fi
+WORK_DIR=$(mktemp -d "$WORK_BASE/run.XXXXXX")
+printf '%s %s\n' "$$" "$(cat /proc/sys/kernel/random/boot_id)" > "$WORK_DIR/.daimon-work"
+python3 - "$WORK_BASE" "$WORK_DIR" <<'PYCLEAN'
 import os, shutil, sys
 from pathlib import Path
 base, current = (Path(p).resolve() for p in sys.argv[1:])
@@ -1177,16 +1155,15 @@ for path in base.glob('run.*'):
             continue
     shutil.rmtree(path)
 PYCLEAN
-    for path in "$WORK_BASE" "$STATE_DIR" "$LOG_DIR"; do
-        case "$(realpath -m "$path")" in "$(realpath "$SRC1")"/*) FILTERS+=(--exclude "/${path#"$SRC1"/}/**") ;; esac
-    done
-    FILTERS+=(--exclude '/linux-daimon/tests/**' --exclude '/linux-daimon/audit-*/**')
-    NETWORK+=(--no-update-dir-modtime)
-fi
+for path in "$WORK_BASE" "$STATE_DIR" "$LOG_DIR"; do
+    case "$(realpath -m "$path")" in "$(realpath "$SRC1")"/*) FILTERS+=(--exclude "/${path#"$SRC1"/}/**") ;; esac
+done
+FILTERS+=(--exclude '/linux-daimon/tests/**' --exclude '/linux-daimon/audit-*/**')
+NETWORK+=(--no-update-dir-modtime)
 
 backup_preflight() {
     [ -d "$SRC1" ] && [ -r "$SRC1" ] || { printf 'ERROR: 备份源目录不存在或不可读: %s\n' "$SRC1" >&2; return 1; }
-    if [ "$TASK_KIND" = root ]; then root_space_ok || return 1; fi
+    root_space_ok || return 1
     rclone lsjson "$SRC1" --recursive "${FILTERS[@]}" > "$INVENTORY" || return
     python3 - "$INVENTORY" <<'PY'
 import json
@@ -1209,7 +1186,7 @@ for entry in entries:
         if previous != path:
             conflicts.add(tuple(sorted((previous, path))))
 if conflicts:
-    print("ERROR: EMBY_CASE_COLLISION: OneDrive 无法保存以下大小写重名路径:", file=sys.stderr)
+    print("ERROR: CASE_COLLISION: OneDrive 无法保存以下大小写重名路径:", file=sys.stderr)
     for left, right in sorted(conflicts):
         print("  " + left + " | " + right, file=sys.stderr)
     sys.exit(1)
@@ -1220,15 +1197,13 @@ run_transfer() {
     timeout --kill-after=30s 7d rclone "$@" >> "$LOG_FILE" 2>&1 &
     CHILD_PID=$!
     local rc=0
-    if [ "$TASK_KIND" = root ]; then
-        while kill -0 "$CHILD_PID" 2>/dev/null; do
-            if ! root_space_ok || ! verify_backup_state; then
-                stop_transfer
-                return 1
-            fi
-            sleep 5
-        done
-    fi
+    while kill -0 "$CHILD_PID" 2>/dev/null; do
+        if ! root_space_ok || ! verify_backup_state; then
+            stop_transfer
+            return 1
+        fi
+        sleep 5
+    done
     wait "$CHILD_PID" || rc=$?
     CHILD_PID=""
     return "$rc"
@@ -1238,7 +1213,7 @@ checked_transfer() {
     local attempt rc=0 delay pause
     for attempt in 1 2 3; do
         if run_transfer check "$@"; then return 0; else rc=$?; fi
-        [ "$TASK_KIND" = root ] && [ "$attempt" -lt 3 ] && [ "$rc" -le 6 ] || return "$rc"
+        [ "$attempt" -lt 3 ] && [ "$rc" -le 6 ] || return "$rc"
         root_space_ok && verify_backup_state || return 1
         delay=$(python3 - "$LOG_FILE" "$((60 * attempt))" <<'PYBACKOFF'
 import math, re, sys
@@ -1276,7 +1251,7 @@ verify_backup_state() {
         state=$(container_state "$id") || return
         [ "${state%% *}" = false ] || { printf 'ERROR: 备份期间容器被外部启动: %s\n' "$id" >&2; return 1; }
     done < "$STATE_FILE"
-    if [ "$TASK_KIND" = root ] && command -v docker >/dev/null 2>&1; then
+    if command -v docker >/dev/null 2>&1; then
         python3 - "$SRC1" <<'PYWRITERS'
 import json, os, subprocess, sys
 root = os.path.realpath(sys.argv[1])
@@ -1288,14 +1263,11 @@ if ids:
             if mount['Type'] != 'bind' or not mount.get('RW'):
                 continue
             path = os.path.realpath(mount['Source'])
-            if os.path.commonpath((root + '/emby', path)) == root + '/emby':
-                continue
             if os.path.commonpath((root,path)) in (root,path):
                 sys.exit('ERROR: Active/replaced writer during backup: ' + record['Name'])
 PYWRITERS
     fi
-    if [ "$TASK_KIND" = root ]; then
-        python3 - "$SRC1" "${FILTERS[@]}" <<'PYHOST'
+    python3 - "$SRC1" "${FILTERS[@]}" <<'PYHOST'
 import fnmatch, os, sys
 from pathlib import Path
 root = Path(sys.argv[1]).resolve()
@@ -1314,7 +1286,7 @@ for proc in Path('/proc').glob('[0-9]*'):
                 if any(fnmatch.fnmatchcase('/'+relative.as_posix(), pattern) or
                        fnmatch.fnmatchcase(relative.as_posix(),pattern) for pattern in patterns):
                     continue
-                if relative.parts[0] in ('.cache','.npm','.nvm','emby') or any(part in ('logs','node_modules','.tmp') for part in relative.parts) or target.suffix in ('.log','.tmp','.temp'):
+                if relative.parts[0] in ('.cache','.npm','.nvm') or any(part in ('logs','node_modules','.tmp') for part in relative.parts) or target.suffix in ('.log','.tmp','.temp'):
                     continue
                 flags = next(line.split()[1] for line in (proc/'fdinfo'/fd.name).read_text().splitlines() if line.startswith('flags:'))
                 if int(flags,8) & 3:
@@ -1324,7 +1296,6 @@ for proc in Path('/proc').glob('[0-9]*'):
     except (FileNotFoundError,ProcessLookupError,PermissionError):
         continue
 PYHOST
-    fi
 }
 
 INVENTORY=$(mktemp "${WORK_DIR:-$STATE_DIR}/inventory.XXXXXX")
@@ -1332,16 +1303,15 @@ MOUNTS=$(mktemp "${WORK_DIR:-$STATE_DIR}/mounts.XXXXXX")
 printf '===== %s 开始 %s 一致性备份 =====\n' "$(date -Is)" "$BACKUP_NAME" >> "$LOG_FILE"
 backup_preflight >> "$LOG_FILE" 2>&1
 REMOTE_FILTERS=("${FILTERS[@]}")
-if [ "$TASK_KIND" = root ]; then
-    for remote in "${PRIMARY%%:*}:" "${SECONDARY%%:*}:"; do
-        timeout --kill-after=5s 60s rclone lsd "$remote" --max-depth 1 \
-            --contimeout=10s --timeout=20s --retries=1 --low-level-retries=1 >/dev/null 2>> "$LOG_FILE" || {
-            echo "ERROR: Remote preflight failed before stopping writers: $remote" >&2
-            exit 1
-        }
-    done
-    config_file=$(rclone config file | tail -n 1)
-    python3 - "$config_file" "$SRC1" "$INVENTORY" "$WORK_DIR" <<'PYMETADATA'
+for remote in "${PRIMARY%%:*}:" "${SECONDARY%%:*}:"; do
+    timeout --kill-after=5s 60s rclone lsd "$remote" --max-depth 1 \
+        --contimeout=10s --timeout=20s --retries=1 --low-level-retries=1 >/dev/null 2>> "$LOG_FILE" || {
+        echo "ERROR: Remote preflight failed before stopping writers: $remote" >&2
+        exit 1
+    }
+done
+config_file=$(rclone config file | tail -n 1)
+python3 - "$config_file" "$SRC1" "$INVENTORY" "$WORK_DIR" <<'PYMETADATA'
 import json, os, shutil, sys
 from pathlib import Path
 config, source, inventory, work = map(Path, sys.argv[1:])
@@ -1372,17 +1342,16 @@ for item in dict.fromkeys((config, source/'.bash_history', source/'.zsh_history'
 if captured:
     (work/'snapshot.paths').write_text('\n'.join(captured)+'\n')
 PYMETADATA
-    if [ -s "$WORK_DIR/snapshot.paths" ]; then
-        while IFS= read -r snapshot_relative; do FILTERS+=(--exclude "/$snapshot_relative"); done < "$WORK_DIR/snapshot.paths"
-        METADATA_ROOT="$WORK_DIR/metadata-snapshot"
-        echo 'METADATA_SNAPSHOT: included credentials and shell histories captured privately; live files remain writable' >> "$LOG_FILE"
-    fi
+if [ -s "$WORK_DIR/snapshot.paths" ]; then
+    while IFS= read -r snapshot_relative; do FILTERS+=(--exclude "/$snapshot_relative"); done < "$WORK_DIR/snapshot.paths"
+    METADATA_ROOT="$WORK_DIR/metadata-snapshot"
+    echo 'METADATA_SNAPSHOT: included credentials and shell histories captured privately; live files remain writable' >> "$LOG_FILE"
 fi
 ids=""
 if command -v docker >/dev/null 2>&1; then
     timeout 30s docker info >> "$LOG_FILE" 2>&1
     ids=$(timeout 30s docker ps -q)
-elif [ "$TASK_KIND" = emby ] || [ -d /var/lib/docker ]; then
+elif [ -d /var/lib/docker ]; then
     echo 'ERROR: Docker unavailable; cannot establish writer state' >&2
     exit 1
 fi
@@ -1393,7 +1362,7 @@ if [ -n "$ids" ]; then
     done
     timeout 30s docker inspect -f '{{.Id}} {{json .Mounts}}' "${containers[@]}" > "$MOUNTS"
 fi
-python3 - "$SRC1" "$MOUNTS" "$STATE_FILE" "$TASK_KIND" <<'PY'
+python3 - "$SRC1" "$MOUNTS" "$STATE_FILE" <<'PY'
 import json
 import os
 import sys
@@ -1407,8 +1376,6 @@ with open(sys.argv[2], encoding="utf-8") as source:
             if mount["Type"] != "bind" or not mount["RW"]:
                 continue
             path = os.path.realpath(mount["Source"])
-            if sys.argv[4] == "root" and os.path.commonpath((os.path.join(root, "emby"), path)) == os.path.join(root, "emby"):
-                continue
             if os.path.commonpath((root, path)) in (root, path):
                 selected.append(container)
                 break
@@ -1418,7 +1385,7 @@ with open(sys.argv[3], "x", encoding="utf-8") as target:
     os.fsync(target.fileno())
 PY
 OWNS_STATE=1
-if [ "$TASK_KIND" = root ] && [ -s "$STATE_FILE" ]; then
+if [ -s "$STATE_FILE" ]; then
     python3 - "$STATE_FILE" "$STATE_DIR" <<'PYORDER'
 import json, os, subprocess, sys
 from pathlib import Path
@@ -1467,9 +1434,9 @@ while IFS= read -r id; do
     timeout 60s docker stop --timeout 30 "$id" >> "$LOG_FILE" 2>&1
     state=$(container_state "$id")
     [ "${state%% *}" = false ] || { printf 'ERROR: 容器未停止: %s\n' "$id" >&2; exit 1; }
-done < <(if [ "$TASK_KIND" = root ]; then tac "$STATE_FILE"; else cat "$STATE_FILE"; fi)
+done < <(tac "$STATE_FILE")
 
-if [ "$TASK_KIND" = root ]; then verify_backup_state; fi
+verify_backup_state
 backup_preflight >> "$LOG_FILE" 2>&1
 STAGE=primary_sync
 run_transfer sync "$SRC1" "$PRIMARY" "${FILTERS[@]}" "${NETWORK[@]}"
@@ -1493,12 +1460,10 @@ capture_generation() {
         "${REMOTE_FILTERS[@]}" "${NETWORK[@]}" > "$1" 2>> "$LOG_FILE" &
     CHILD_PID=$!
     local rc=0
-    if [ "$TASK_KIND" = root ]; then
-        while kill -0 "$CHILD_PID" 2>/dev/null; do
-            if ! root_space_ok || ! verify_backup_state; then stop_transfer; return 1; fi
-            sleep 5
-        done
-    fi
+    while kill -0 "$CHILD_PID" 2>/dev/null; do
+        if ! root_space_ok || ! verify_backup_state; then stop_transfer; return 1; fi
+        sleep 5
+    done
     wait "$CHILD_PID" || rc=$?
     CHILD_PID=""
     [ "$rc" -eq 0 ] || return "$rc"
@@ -1515,9 +1480,8 @@ PY
 }
 capture_generation "$GENERATION"
 STAGE=recover_writers
-if [ "$TASK_KIND" = root ]; then recovery_mode=start-only; else recovery_mode=health; fi
-if ! recover_writers "$recovery_mode"; then
-    if [ "$TASK_KIND" = root ] && writers_running; then
+if ! recover_writers start-only; then
+    if writers_running; then
         WRITERS_RESUMED=1
         printf 'WARN: 原运行容器均已启动，健康状态待确认；继续复制已校验的主备份，完成前再次验证健康。\n' >> "$LOG_FILE"
     else
@@ -1525,7 +1489,7 @@ if ! recover_writers "$recovery_mode"; then
     fi
 fi
 root_services resume
-if [ "$TASK_KIND" = root ]; then exec 6>&-; fi
+exec 6>&-
 STAGE=primary_recheck
 capture_generation "$AFTER_GENERATION"
 cmp -s "$GENERATION" "$AFTER_GENERATION" || { echo 'ERROR: QQ backup changed after primary verification' >&2; exit 1; }
@@ -1663,7 +1627,7 @@ crontab_sync_install_one() {
 		rclone_require || return 1
 	fi
 	[ "$user_script" = 1 ] || case "$id" in
-		bitwarden|via|root|emby|custom)
+		bitwarden|via|root|custom)
 			if ! crontab_sync_remote_ready; then
 				echo -e "${gl_hong}kissska1 连接检查失败，未修改脚本和定时任务。${gl_bai}"
 				return 1
@@ -1782,7 +1746,7 @@ crontab_sync_show_status() {
 	local file cron_line id name
 
 	echo -e "${gl_kjlan}------------------------${gl_bai}"
-	for n in 1 2 3 4 5 6; do
+	for n in 1 2 3 4 5; do
 		id=$(crontab_sync_builtin_id_by_number "$n")
 		name=$(crontab_sync_builtin_name_by_id "$id")
 		file=$(crontab_sync_script_file_by_id "$id" 2>/dev/null || true)
@@ -1803,7 +1767,7 @@ crontab_sync_show_status() {
 			custom_count=$((custom_count + 1))
 			file="$(crontab_sync_script_file_by_id custom "$file_name")"
 			cron_line=$(crontab_sync_cron_line_by_id custom "$file")
-			printf "%2d. %-20s %-58s %b\n" "$((6 + custom_count))" "${file_name%.sh}" "$file" "$(crontab_sync_status_text custom "$file" "$cron_line")"
+			printf "%2d. %-20s %-58s %b\n" "$((5 + custom_count))" "${file_name%.sh}" "$file" "$(crontab_sync_status_text custom "$file" "$cron_line")"
 		done
 	fi
 	echo -e "${gl_kjlan}------------------------${gl_bai}"
@@ -1813,7 +1777,7 @@ crontab_sync_get_item_by_number() {
 	local num="$1" action="${2:-install}"
 	local id file cron_line
 	case "$num" in
-		1|2|3|4|5|6)
+		1|2|3|4|5)
 			id=$(crontab_sync_builtin_id_by_number "$num")
 			if [ "$id" = root ]; then
 				if ! file=$(crontab_sync_script_file_by_id "$id" 2>/dev/null); then
@@ -1830,7 +1794,7 @@ crontab_sync_get_item_by_number() {
 			;;
 	esac
 
-	local custom_index=$((num - 7))
+	local custom_index=$((num - 6))
 	if [ "$custom_index" -ge 0 ]; then
 		local custom_files=()
 		mapfile -t custom_files < <(crontab_sync_custom_files)
@@ -1878,7 +1842,7 @@ crontab_sync_handle_numbers() {
 }
 
 crontab_sync_all_numbers() {
-	local count=6
+	local count=5
 	local custom_files=()
 	mapfile -t custom_files < <(crontab_sync_custom_files)
 	count=$((count + ${#custom_files[@]}))

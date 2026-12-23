@@ -22,12 +22,10 @@
 
 | 选项 | 核心命令 |
 |---|---|
-| 1 配置全部 | 依次执行所选编号，失败继续，最后汇总并 `exec bash` |
 | 4 虚拟内存 1G | `fallocate`/`dd` 创建 `/swapfile` → `mkswap` → `swapon` → 写 `/etc/fstab`，记录 inode 归属标记 |
-| 5 DNS | 按国家写 `nameserver`，原子替换 `/etc/resolv.conf` |
+| 5 DNS | CN 写 `223.5.5.5`、`119.29.29.29`，其他写 `1.1.1.1`、`8.8.8.8`，原子替换 `/etc/resolv.conf` |
 | 6 / 8 BBR + FQ | `modprobe tcp_bbr`，写 `/etc/sysctl.d/99-daimon-bbr-fq.conf`，`sysctl -p`，`tc qdisc` 核实 |
 | 7 Docker | CN：`linuxmirrors.cn/docker.sh`（华为云源 + 镜像加速）；其他：官方源 |
-| 9 第三方工具 | 同菜单 6 全部安装 |
 | 10 时区语言 | `timedatectl set-timezone Asia/Shanghai`，`locale-gen en_US.UTF-8`，`update-locale LANG=en_US.UTF-8` |
 
 ## 5 系统工具
@@ -48,7 +46,6 @@
 | 12 SSH 来源 IP | `$SSH_CONNECTION`、`who`、`ss -tnp` |
 | 13 网卡 | `ip link set <网卡> up/down`、`ip addr show` |
 | 14 journal | 写 `/etc/systemd/journald.conf.d/99-daimon-journal.conf`，`journalctl --disk-usage/--vacuum-time/--vacuum-size` |
-| 15 | 跳转主菜单 21 |
 | 16 / 17 IPv6 | 写 `/etc/sysctl.d/99-daimon-ipv6.conf`（`disable_ipv6=1/0`），拒绝从 IPv6 SSH 连接禁用 |
 | 18 语言 | 更新 `/etc/locale.gen` → `locale-gen` → `update-locale` |
 | 19 Docker 镜像测速 | `timeout <秒> docker pull <镜像源>/library/python:3.12-slim`，只删除本轮新拉取的镜像 |
@@ -83,7 +80,6 @@
 
 | 选项 | 核心命令 |
 |---|---|
-| 1 安装 | 同一键配置 7 |
 | 2 状态 | `docker version` `docker ps -a` `docker images` `docker network ls` `docker volume ls` |
 | 3 容器 | `docker run` / `start` / `stop` / `rm` / `restart` / `exec -it` / `logs` |
 | 3 → 15 / 16 端口访问 | 在 `DOCKER-USER` 链按已发布端口删除 / 添加 DROP 规则（本机公网 IP 除外），写入 `daimon/docker-port-rules.sh` 并在开机时重新应用 |

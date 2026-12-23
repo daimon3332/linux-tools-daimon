@@ -398,261 +398,31 @@ test_generated_sync_failure() {
 }
 
 test_generated_backup_policies() {
-    local fixture="$WORK/policies" root_script emby_script
+    local fixture="$WORK/policies" root_script
     load_function crontab_sync_write_script || return 1
     load_function crontab_sync_script_content_ok || return 1
     crontab_sync_log_dir() { printf '%s\n' "$fixture/logs"; }
     mkdir -p "$fixture"
     crontab_sync_write_script custom "$fixture/root.sh" || return 1
-    crontab_sync_write_script emby "$fixture/emby.sh" || return 1
     root_script=$(cat "$fixture/root.sh")
-    emby_script=$(cat "$fixture/emby.sh")
     [[ "$root_script" == *'SRC1="/root"'* ]] || return 1
     [[ "$root_script" == *'--exclude '\''/.cache/**'\'''* ]] || return 1
-    [[ "$root_script" == *'--exclude '\''/emby/**'\'''* ]] || return 1
     [[ "$root_script" == *'PRIMARY="qq3303338052@outlook:$BACKUP_NAME"'* ]] || return 1
     [[ "$root_script" != *'DEST2='* ]] || return 1
     [[ "$root_script" == *'--bwlimit=0'* ]] || return 1
     [[ "$root_script" == *'flock -n 9'* ]] || return 1
-    [[ "$emby_script" == *'SRC1="/root/emby"'* ]] || return 1
-    [[ "$emby_script" == *'SECONDARY="kissska1:$BACKUP_NAME"'* ]] || return 1
-    [[ "$emby_script" == *'--transfers=4'* ]] || return 1
-    [[ "$emby_script" == *'--bwlimit=0'* ]] || return 1
-    [[ "$emby_script" == *'flock -n 9'* ]] || return 1
-    [[ "$emby_script" == *'docker stop --timeout 30'* ]] || return 1
-    [[ "$emby_script" == *'docker start "$id"'* ]] || return 1
-    [[ "$emby_script" == *'--exclude '\''/logs/**'\'''* ]] || return 1
-    [[ "$emby_script" == *'casefold'* ]] || return 1
-    crontab_sync_script_content_ok emby "$fixture/emby.sh" || return 1
-    sed '/^# DAIMON_CHAIN_BACKUP_VERSION=/d' "$fixture/emby.sh" > "$fixture/old-emby.sh"
-    ! crontab_sync_script_content_ok emby "$fixture/old-emby.sh" || return 1
-    sed 's/^# DAIMON_CHAIN_BACKUP_VERSION=.*/# DAIMON_CHAIN_BACKUP_VERSION=0/' "$fixture/emby.sh" > "$fixture/throttled-emby.sh"
-    ! crontab_sync_script_content_ok emby "$fixture/throttled-emby.sh" || return 1
+    [[ "$root_script" == *'SECONDARY="kissska1:$BACKUP_NAME"'* ]] || return 1
+    [[ "$root_script" == *'--transfers=4'* ]] || return 1
+    [[ "$root_script" == *'docker stop --timeout 30'* ]] || return 1
+    [[ "$root_script" == *'docker start "$id"'* ]] || return 1
+    [[ "$root_script" == *'--exclude '\''/logs/**'\'''* ]] || return 1
+    [[ "$root_script" == *'casefold'* ]] || return 1
+    crontab_sync_script_content_ok root "$fixture/root.sh" || return 1
+    sed '/^# DAIMON_CHAIN_BACKUP_VERSION=/d' "$fixture/root.sh" > "$fixture/old-root.sh"
+    ! crontab_sync_script_content_ok root "$fixture/old-root.sh" || return 1
+    sed 's/^# DAIMON_CHAIN_BACKUP_VERSION=.*/# DAIMON_CHAIN_BACKUP_VERSION=0/' "$fixture/root.sh" > "$fixture/outdated-root.sh"
+    ! crontab_sync_script_content_ok root "$fixture/outdated-root.sh" || return 1
     ! grep -qE 'before-restore|还原前备份|是否创建迁移备份|backup_resolv_conf_once|ssh_config_backup' "$SOURCE"
-}
-
-test_generated_emby_rejects_case_collision_before_sync() {
-    test_emby_lifecycle collision
-}
-
-test_emby_lifecycle() {
-    local mode="$1" fixture="$WORK/emby-$1" real_rclone
-    command -v flock >/dev/null || { echo 'Linux flock is required'; return 1; }
-    real_rclone=${DAIMON_TEST_REAL_RCLONE:-$(type -P rclone)}
-    [ -x "$real_rclone" ] || { echo 'A real rclone is required for local-only filter tests'; return 1; }
-    load_function crontab_sync_write_script || return 1
-    load_function crontab_sync_script_content_ok || return 1
-    crontab_sync_log_dir() { printf '%s\n' "$fixture/logs"; }
-    mkdir -p "$fixture/src/data" "$fixture/logs" "$fixture/locks" "$fixture/bin"
-    printf fixture > "$fixture/src/data/db.sqlite3"
-    crontab_sync_write_script "$([ "$mode" = root-mounts ] && echo root || echo emby)" "$fixture/Emby.sh" || return 1
-    sed -e "s|^SRC1=.*|SRC1=\"$fixture/src\"|" \
-        -e "s|LOG_DIR=\"/var/log/rclone\"|LOG_DIR=\"$fixture/logs\"|" \
-        "$fixture/Emby.sh" > "$fixture/isolated.sh"
-    cat > "$fixture/bin/docker" <<'PY'
-#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-root = Path(os.environ['EMBY_FIXTURE'])
-mode = os.environ['EMBY_TEST_MODE']
-args = sys.argv[1:]
-op = args[0]
-with (root / 'calls').open('a') as out:
-    out.write('docker ' + ' '.join(args) + '\n')
-state_file = root / 'state.json'
-state = json.loads(state_file.read_text())
-if op == 'info':
-    sys.exit(17 if mode == 'info-failure' else 0)
-if op == 'ps':
-    print('\n'.join(key for key, value in state.items() if value))
-elif op == 'inspect':
-    if mode == 'inspect-failure': sys.exit(18)
-    if '-f' not in args and '--format' not in args:
-        records = []
-        for key in args[1:]:
-            source = root / 'src' if key in ('a' * 64, 'b' * 64) else root / 'unrelated'
-            if mode == 'root-mounts' and key == 'c' * 64: source = root / 'src/emby'
-            records.append({'Id':key, 'Name':key, 'Config':{'Labels':{}}, 'Mounts':[{'Type':'bind','Source':str(source),'RW':True}]})
-        print(json.dumps(records))
-        sys.exit(0)
-    fmt = args[args.index('-f') + 1] if '-f' in args else args[args.index('--format') + 1]
-    for key in args[3:]:
-        if key not in state: sys.exit(19)
-        if '.Mounts' in fmt:
-            source = root / 'src' if key in ('a' * 64, 'b' * 64) else root / 'unrelated'
-            if mode == 'parent-mount' and key == 'b' * 64: source = root
-            if mode == 'readonly' and key == 'c' * 64: source = root / 'src'
-            if mode == 'root-mounts' and key == 'c' * 64: source = root / 'src/emby'
-            if mode == 'root-mounts' and key == 'b' * 64: source = root
-            mounts = [{'Type': 'bind', 'Source': str(source), 'RW': mode == 'root-mounts' or key != 'c' * 64}]
-            print(str(source) if 'range .Mounts' in fmt else (key + ' ' if '.Id' in fmt else '') + json.dumps(mounts))
-        else:
-            print(str(state[key]).lower() + (' none' if '.Health' in fmt else ''))
-elif op in ('stop', 'start'):
-    key = args[-1]
-    if op == 'start' and (root / 'transfer.pid').exists():
-        try: os.kill(int((root / 'transfer.pid').read_text()), 0)
-        except ProcessLookupError: pass
-        else: sys.exit('Transfer still running during container recovery')
-    if mode == op + '-failure' and key == 'b' * 64: sys.exit(20)
-    state[key] = op == 'start'
-    state_file.write_text(json.dumps(state))
-else:
-    sys.exit(99)
-PY
-    cat > "$fixture/bin/rclone" <<'PY'
-#!/usr/bin/env python3
-import json, os, signal, subprocess, sys, time
-from pathlib import Path
-root = Path(os.environ['EMBY_FIXTURE'])
-args = sys.argv[1:]
-mode = os.environ['EMBY_TEST_MODE']
-with (root / 'calls').open('a') as out:
-    out.write('rclone ' + ' '.join(args) + '\n')
-if args[0] == 'lsd': sys.exit(0)
-if args[:2] == ['config', 'file']:
-    print(root / 'missing-rclone.conf')
-    sys.exit(0)
-if args[0] == 'lsjson' and args[1].startswith('qq3303338052@outlook:'):
-    counter = root / 'generation-count'
-    count = int(counter.read_text()) + 1 if counter.exists() else 1
-    counter.write_text(str(count))
-    if mode == 'generation-failure': sys.exit(25)
-    size = 2 if (mode == 'primary-mutation' and count > 1) or (mode == 'replication-mutation' and count > 2) else 1
-    print(json.dumps([{'Path': 'data/db.sqlite3', 'Size': size, 'ModTime': '2026-09-13T00:00:00Z', 'Hashes': {'sha1': str(size)}}]))
-    sys.exit(0)
-if args[0] == 'lsjson':
-    source = Path(args[1]).resolve()
-    if source != (root / 'src').resolve(): sys.exit(99)
-    result = subprocess.run([os.environ['EMBY_REAL_RCLONE'], '--config', '/dev/null', *args], capture_output=True)
-    (root / 'inventory.json').write_bytes(result.stdout)
-    sys.stdout.buffer.write(result.stdout)
-    sys.stderr.buffer.write(result.stderr)
-    sys.exit(result.returncode)
-if args[0] not in ('sync', 'check'): sys.exit(99)
-secondary = args[1].startswith('qq3303338052@outlook:')
-assert args[1:3] == (['qq3303338052@outlook:Emby', 'kissska1:Emby'] if secondary else [str(root / 'src'), 'qq3303338052@outlook:Emby'])
-state = json.loads((root / 'state.json').read_text())
-if secondary:
-    assert state['a' * 64] and state['b' * 64], 'Secondary copy ran before writer recovery'
-    if mode == 'secondary-' + args[0] + '-failure': sys.exit(26)
-else:
-    assert not state['a' * 64] and not state['b' * 64], 'Primary operation ran with writers active'
-if args[0] == 'sync':
-    if mode in ('term', 'int', 'runner-term'):
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-        (root / 'transfer.pid').write_text(str(os.getpid()))
-        (root / 'transferring').touch()
-        while True: time.sleep(0.1)
-    if mode == 'sync-failure':
-        print('ERROR: fixture sync failed password=PRIVATE_FIXTURE', file=sys.stderr)
-        sys.exit(23)
-    if mode == 'timeout': sys.exit(124)
-    if mode == 'duplicate': print('NOTICE: Duplicate directory found in source - ignoring')
-if (args[0], mode) in (('sync', 'auto-restart'), ('check', 'check-auto-restart')):
-    import json
-    state = json.loads((root / 'state.json').read_text())
-    state['a' * 64] = True
-    (root / 'state.json').write_text(json.dumps(state))
-if args[0] == 'check' and mode == 'check-failure': sys.exit(24)
-if args[0] == 'check' and mode == 'check-duplicate': print('NOTICE: Duplicate object found in destination - ignoring')
-PY
-    chmod 700 "$fixture/bin/docker" "$fixture/bin/rclone" "$fixture/isolated.sh"
-    EMBY_FIXTURE="$fixture" EMBY_TEST_MODE="$mode" EMBY_REAL_RCLONE="$real_rclone" \
-        DAIMON_LOCK_DIR="$fixture/locks" DAIMON_RCLONE_RUNNER_FILE="$DAIMON_RCLONE_RUNNER_FILE" \
-        PATH="$fixture/bin:$PATH" python3 - <<'PY'
-import fcntl, json, os, shlex, signal, subprocess, time
-from pathlib import Path
-root = Path(os.environ['EMBY_FIXTURE'])
-mode = os.environ['EMBY_TEST_MODE']
-initial = {'a' * 64: True, 'b' * 64: True, 'c' * 64: True, 'd' * 64: False}
-(root / 'state.json').write_text(json.dumps(initial))
-database_paths = {'data/db.sqlite3' + suffix for suffix in ('', '-wal', '-shm', '-journal')}
-for path in database_paths: (root / 'src' / path).write_text('database fixture')
-for path in ('logs/root.txt', 'root.log', 'data/logs/nested.txt', 'data/nested.log', '.migration-fixture/rollback/old', 'data/.migration-fixture/rollback/old'):
-    file = root / 'src' / path
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text('excluded')
-if mode in ('collision', 'excluded-collision'):
-    parent = root / 'src' / ('logs' if mode == 'excluded-collision' else 'data')
-    for path in ('Media/a.strm', 'media/b.strm'):
-        file = parent / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(path)
-    assert len([p for p in parent.iterdir() if p.name.lower() == 'media']) == 2, 'Case-sensitive Linux fixture required'
-if mode == 'missing-source': (root / 'src').rename(root / 'missing')
-if mode == 'empty-source':
-    for path in database_paths: (root / 'src' / path).unlink()
-if mode == 'pending-recovery':
-    (root / 'locks/daimon-emby').mkdir()
-    (root / 'locks/daimon-emby/containers.pending').write_text('a' * 64 + '\n')
-lock = None
-if mode in ('same-lock', 'shared-lock'):
-    name = 'daimon-emby-root-backup.lock' if mode == 'same-lock' else 'daimon-rclone-backups.lock'
-    lock = (root / 'locks' / name).open('w')
-    fcntl.flock(lock, fcntl.LOCK_EX)
-command = ['bash', str(root / 'isolated.sh')]
-if mode == 'runner-term': command = ['bash', os.environ['DAIMON_RCLONE_RUNNER_FILE'], 'emby', str(root / 'isolated.sh')]
-output = (root / 'output').open('w')
-environment = os.environ.copy()
-if mode == 'root-mounts':
-    environment['DAIMON_ROOT_STATE_DIR'] = str(root / 'state')
-    environment['DAIMON_BACKUP_WORK_DIR'] = str(root / 'work')
-    environment['DAIMON_RUN_LOG'] = str(root / 'logs/task.log')
-environment.pop('DAIMON_EMBY_BWLIMIT', None)
-if mode == 'bandwidth-override': environment['DAIMON_EMBY_BWLIMIT'] = '768K'
-process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=environment)
-try:
-    if mode == 'shared-lock':
-        time.sleep(0.3)
-        assert process.poll() is None
-        assert not (root / 'calls').exists(), 'Services touched before shared lock acquisition'
-        lock.close()
-    if mode in ('term', 'int', 'runner-term'):
-        deadline = time.monotonic() + 8
-        while not (root / 'transferring').exists() and process.poll() is None and time.monotonic() < deadline: time.sleep(0.03)
-        assert (root / 'transferring').exists(), 'Transfer never started'
-        process.send_signal(signal.SIGINT if mode == 'int' else signal.SIGTERM)
-    rc = process.wait(timeout=90 if mode == 'root-mounts' else 30)
-finally:
-    if process.poll() is None:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-    if lock and not lock.closed: lock.close()
-    output.close()
-calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
-state = json.loads((root / 'state.json').read_text())
-log = '\n'.join(p.read_text() for p in (root / 'logs').glob('*.log')) + (root / 'output').read_text()
-print(log)
-print(calls)
-success = mode in ('root-mounts', 'success', 'bandwidth-override', 'parent-mount', 'readonly', 'shared-lock', 'excluded-collision')
-assert (rc == 0) == (success or mode == 'same-lock'), ('unexpected exit', mode, rc)
-if mode == 'sync-failure': assert rc == 23
-if mode == 'check-failure': assert rc == 24
-if mode == 'timeout': assert rc == 124
-if mode in ('term', 'runner-term'): assert rc == 143
-if mode == 'int': assert rc == 130
-assert (root / 'logs/Emby.last-success').exists() == success
-if mode == 'start-failure':
-    assert state['a' * 64] and not state['b' * 64]
-    assert any((root / 'locks').rglob('*.pending')), 'Recovery instructions lost'
-else:
-    assert state == initial, ('container state changed', state)
-assert 'stop --timeout 30 ' + 'c' * 64 not in calls
-assert 'start ' + 'd' * 64 not in calls
-if mode in ('collision', 'missing-source', 'empty-source', 'info-failure', 'inspect-failure', 'same-lock', 'pending-recovery'):
-    assert 'rclone sync ' not in calls and 'docker stop ' not in calls
-if mode == 'collision': assert 'Media' in log and 'media' in log
-if success:
-    assert calls.index('docker stop ') < calls.index('rclone sync ') < calls.index('rclone check ') < calls.index('docker start ')
-    sync_args = shlex.split(next(line for line in calls.splitlines() if line.startswith('rclone sync ')))
-    bandwidth = [arg for arg in sync_args if arg.startswith('--bwlimit=')]
-    assert bandwidth == ['--bwlimit=0'], ('unexpected bandwidth limit', bandwidth)
-    assert calls.count('rclone sync ') == 2 and calls.count('rclone check ') == 2
-    assert calls.index('docker start ') < calls.index('rclone sync qq3303338052@outlook:Emby kissska1:Emby')
-    paths = {entry['Path'] for entry in json.loads((root / 'inventory.json').read_text()) if not entry['IsDir']}
-    assert paths == database_paths, ('wrong database or log filters', paths)
-PY
 }
 
 test_rclone_runner_live_status_and_warning() {
@@ -727,8 +497,7 @@ PY
     chmod 700 "$fixture/bin/crontab"
     export PATH="$fixture/bin:$PATH"
     DAIMON_SKIP_RUNNER_WRITE=1 crontab_sync_write_script root "$fixture/tasks/Server-A.sh" || return 1
-    DAIMON_SKIP_RUNNER_WRITE=1 crontab_sync_write_script emby "$fixture/tasks/Emby_Root_Backup.sh" || return 1
-    sed -i 's/DAIMON_CHAIN_BACKUP_VERSION=1/DAIMON_CHAIN_BACKUP_VERSION=0/' "$fixture/tasks/Server-A.sh" "$fixture/tasks/Emby_Root_Backup.sh"
+    sed -i 's/DAIMON_CHAIN_BACKUP_VERSION=1/DAIMON_CHAIN_BACKUP_VERSION=0/' "$fixture/tasks/Server-A.sh"
     printf '#!/bin/bash\necho unrelated\n' > "$fixture/tasks/unrelated.sh"
     if [ "$mode" = custom-id ]; then
         printf '# preserved\n45 4 * * * /bin/bash %s/tasks/.rclone-runner.sh custom:Server-A %s/tasks/Server-A.sh\n7 2 * * * echo unrelated\n' "$fixture" "$fixture" > "$fixture/cron"
@@ -792,7 +561,6 @@ test_generated_root_backup_policy() {
     grep -Fq 'docker inspect -f' "$fixture/Server-A.sh" || return 1
     grep -Fq 'mount["Type"] != "bind"' "$fixture/Server-A.sh" || return 1
     grep -Fq 'os.path.commonpath((root, path))' "$fixture/Server-A.sh" || return 1
-    grep -Fq 'sys.argv[4] == "root"' "$fixture/Server-A.sh" || return 1
     grep -Fq 'BACKUP_OK=1' "$fixture/Server-A.sh" || return 1
     grep -Fq 'date -Is > "$SUCCESS_FILE"' "$fixture/Server-A.sh" || return 1
     grep -Fq 'docker stop --timeout 30' "$fixture/Server-A.sh" || return 1
@@ -1075,10 +843,6 @@ for mode in success invalid concurrent; do check "credential transaction $mode" 
 for mode in success corrupt traversal; do check "Vaultwarden archive $mode" test_vault_archive "$mode"; done
 for kind in bitwarden custom; do check "generated $kind sync propagates failure" test_generated_sync_failure "$kind"; done
 check 'generated backup policies exclude bulky data and avoid pre-operation backups' test_generated_backup_policies
-check 'generated Emby backup rejects case collisions before sync' test_generated_emby_rejects_case_collision_before_sync
-for mode in root-mounts generation-failure primary-mutation replication-mutation secondary-sync-failure secondary-check-failure success bandwidth-override info-failure inspect-failure stop-failure sync-failure check-failure start-failure term int runner-term timeout duplicate check-duplicate auto-restart check-auto-restart parent-mount readonly missing-source empty-source pending-recovery same-lock shared-lock excluded-collision; do
-    check "generated Emby lifecycle $mode" test_emby_lifecycle "$mode"
-done
 for mode in success custom-id ambiguous unknown symlink lock cron-failure; do
     check "chain upgrade $mode" test_chain_upgrade "$mode"
 done

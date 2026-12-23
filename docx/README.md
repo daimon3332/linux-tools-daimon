@@ -13,7 +13,6 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 - 首次运行自动安装到 `/root/linux-daimon`，之后输入 `d` 启动，启动时不联网更新。
 - 更新用主菜单 `00`，或再次运行安装命令：下载并校验完整版本后切换，失败保留旧版本，最多保留最近 3 个版本。
 - 国内机器（`ipinfo.io` 返回 `CN`，不含香港）自动使用 GitHub 代理和国内镜像。
-- 缺少依赖命令时自动安装；缺少配置、凭据或运行中的服务时只给出说明。
 
 ## 快捷命令
 
@@ -36,10 +35,10 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | 1 | 系统信息查询 | 只读显示系统、资源、网络、SSH、UFW、Docker、Nginx、fail2ban、rclone、Bitwarden 状态 |
 | 2 | 系统更新 | 修复中断的 dpkg 后更新并升级软件包，不强杀进程 |
 | 3 | 系统清理 | 清理无用依赖、软件包缓存、journal（500M 上限） |
-| 4 | 一键配置 | 下表各项可单选，或“配置全部”后删减编号批量执行 |
+| 4 | 一键配置 | 系统更新 / 清理、1G 虚拟内存、DNS、BBR + FQ、Docker、第三方工具、时区和语言；可单选，或“配置全部”后删减编号 |
 | 5 | 系统工具 | 快捷键、软件源、DNS、IPv4/6 优先、Swap、用户、时区、主机名、hosts、环境变量、GitHub 镜像、网卡、journal、IPv6 开关、语言、Docker 镜像测速、卸载工具箱 |
-| 6 | 第三方工具 | vim、cpcat、Ctrl+D、starship、bat、btop、tree、ripgrep、fd、fzf、ble.sh、yazi、ncdu、NextTrace、iperf3 的安装 / 卸载 |
-| 7 | 编程工具 | Python、npm、Node.js、Bun、uv、git、ClaudeCode、Codex 的安装 / 卸载 |
+| 6 | 第三方工具 | 安装 / 卸载，见下表 |
+| 7 | 编程工具 | 安装 / 卸载，见下表 |
 | 8 | Docker 管理 | 安装、状态、容器、镜像、网络、卷、清理、镜像源、daemon.json、Compose 自动更新、IPv6、备份 / 迁移 / 还原、卸载 |
 | 9 | SSH 管理 | 端口、密码 / 密钥登录、安全配置、公钥私钥、编辑 sshd_config（事务化；改端口、开启密码、关闭密钥等需新连接确认） |
 | 10 | UFW 管理 | 安装（先放行 SSH 端口）、卸载、开放 / 删除端口 |
@@ -49,7 +48,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | 14 | WARP 管理 | 运行 fscarmen WARP 脚本、彻底删除 WARP |
 | 15 | rclone 管理 | 安装、编辑配置、卸载、恢复远程文件夹、恢复 Nginx + 域名、Compose 恢复、同步记录 |
 | 16 | Bitwarden 管理 | 配置 vaultwarden-backup 的 rclone.conf、备份、还原、同步脚本 |
-| 17 | crontab 同步脚本 | Bitwarden、图床、Via、域名 Nginx、Emby、`/root` 一致性备份脚本的安装 / 卸载 / 立即执行 |
+| 17 | crontab 同步脚本 | Bitwarden、图床、Via、域名 Nginx、`/root` 一致性备份脚本的安装 / 卸载 / 立即执行 |
 | 18 | 常用一键脚本 | NodeQuality、IPQuality、融合怪、NetQuality、流媒体检测、bench、YABS、HardwareQuality、勇哥、kejilion、sing-box、TcpQuality |
 | 19 | 服务器退役 | 只读检测后按选择停止 Compose、删除托管 Nginx 配置、同步 / 更新脚本和续期任务 |
 | 20 | Debian 基础工具 | 仅 Debian：补齐 ca-certificates、curl、wget、jq |
@@ -88,18 +87,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | 7 | ClaudeCode | Claude Code 命令行工具 |
 | 8 | Codex | Codex 命令行工具 |
 
-### 一键配置（菜单 4）
-
-| 序号 | 选项 | 说明 |
-|---:|---|---|
-| 1 | 配置全部 | 预填 2–10，可删减；失败项记录后继续，最后汇总并 `exec bash` |
-| 2 / 3 | 系统更新 / 清理 | 同主菜单 2 / 3 |
-| 4 | 虚拟内存 1G | 创建带归属标记的 `/swapfile` |
-| 5 | DNS | CN 用 223.5.5.5、119.29.29.29，其他用 1.1.1.1、8.8.8.8 |
-| 6 / 8 | BBR + FQ | 内核支持时启用并验证；缓冲参数到菜单 21 实测后调整 |
-| 7 | Docker | CN 用 linuxmirrors + 国内镜像，其他用官方源 |
-| 9 | 第三方工具 | 安装菜单 6 全部工具 |
-| 10 | 时区和语言 | `Asia/Shanghai` + `en_US.UTF-8` |
+各选项执行的命令见 [COMMANDS.md](./COMMANDS.md)。
 
 ### 使用要点
 
@@ -114,7 +102,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 
 ## 第三方脚本引用
 
-只列下载后执行、`source`、`exec bash` 或通过管道执行的外部脚本。国内机器访问 GitHub 时依次尝试 `ghfast.top`、`ghproxy.net`、`testingcf.jsdelivr.net`，最后直连。
+只列会被下载并执行的外部脚本。
 
 | 菜单 | 名称 | 来源 |
 |---|---|---|
@@ -150,8 +138,6 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | `/root/linux-daimon/docker-compose-update` | Compose 自动更新脚本 |
 | `/root/linux-daimon/tcp-tuning` | 网络调优快照与记录 |
 | `/root/domain` | 证书目录 |
-
-源码结构见 [CODING_GUIDELINES.md](./CODING_GUIDELINES.md)。
 
 ## 风险提示
 
