@@ -512,10 +512,17 @@ crontab_sync_cron_line_by_id() {
 	crontab_sync_cron_entry "$line"
 }
 
+# "其他脚本" lists every other *.sh in the directory; only those carrying the
+# toolbox header are generated, the rest belong to the user.
+crontab_sync_user_script() {
+	[ "$1" = custom ] && [ -s "$2" ] && ! grep -q '^# DAIMON_CHAIN_BACKUP_VERSION=' "$2"
+}
+
 crontab_sync_script_content_ok() {
 	local id="$1"
 	local script_file="$2"
 	[ -f "$script_file" ] || return 1
+	! crontab_sync_user_script "$id" "$script_file" || return 0
 	case "$id" in
 		bitwarden)
 			grep -q 'SRC_REMOTE="qq3303338052@outlook:/BitwardenBackup"' "$script_file" 2>/dev/null \
@@ -1649,12 +1656,13 @@ crontab_sync_install_one() {
 	local id="$1"
 	local script_file="$2"
 	local cron_line="$3"
-	local current next checked runner
+	local current next checked runner user_script=0
 	root_use
-	if [ "$id" != "nginxdomain" ]; then
+	! crontab_sync_user_script "$id" "$script_file" || user_script=1
+	if [ "$id" != "nginxdomain" ] && [ "$user_script" = 0 ]; then
 		rclone_require || return 1
 	fi
-	case "$id" in
+	[ "$user_script" = 1 ] || case "$id" in
 		bitwarden|via|root|emby|custom)
 			if ! crontab_sync_remote_ready; then
 				echo -e "${gl_hong}kissska1 连接检查失败，未修改脚本和定时任务。${gl_bai}"
@@ -1732,7 +1740,11 @@ crontab_sync_install_one() {
 		if LC_ALL=C crontab -l > "$stage/cron.old" 2> "$stage/cron.err"; then had_cron=1
 		else grep -q '^no crontab for ' "$stage/cron.err" || return 1; fi
 		[ "$(cat "$stage/cron.old")" = "$current" ] || return 1
-		DAIMON_SKIP_RUNNER_WRITE=1 DAIMON_UPGRADE_LOCKED=1 crontab_sync_write_script "$id" "$original_script" || return 1
+		if [ "$user_script" = 1 ]; then
+			cp -p -- "$script_file" "$original_script" || return 1
+		else
+			DAIMON_SKIP_RUNNER_WRITE=1 DAIMON_UPGRADE_LOCKED=1 crontab_sync_write_script "$id" "$original_script" || return 1
+		fi
 		crontab_sync_write_runner "$original_runner" || return 1
 		cp -p -- "$original_script" "$stage/new-0" && cp -p -- "$original_runner" "$stage/new-1" || return 1
 		for i in 0 1; do
@@ -1884,7 +1896,8 @@ crontab_sync_run_root_once() {
 }
 
 crontab_sync_manager() {
-    crontab_sync_upgrade_installed || return 1
+	# Installing or removing takes the same lock itself; viewing must not be blocked by a running backup.
+	crontab_sync_upgrade_installed || break_end
 	crontab_sync_reconcile_legacy || true
 	while true; do
 		clear

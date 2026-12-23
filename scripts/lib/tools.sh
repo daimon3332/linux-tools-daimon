@@ -272,7 +272,7 @@ EOF
   remove_fzf_all() {
     remove_fzf_config
     rm -rf "$DAIMON_FZF_DIR"
-    remove fzf
+    remove fzf || return 1
     reload_bashrc_safely
     echo "已删除 fzf、$DAIMON_FZF_DIR 和 ~/.bashrc 中的 fzf 配置"
   }
@@ -346,7 +346,7 @@ EOF
 
   remove_fail2ban_all() {
     stop_disable_service_safely fail2ban
-    remove fail2ban
+    remove fail2ban || return 1
     rm -rf /etc/fail2ban /var/lib/fail2ban
     rm -f /var/log/fail2ban.log
     echo "已彻底删除 fail2ban、配置目录和日志文件"
@@ -355,7 +355,7 @@ EOF
   remove_iptables_persistent_all() {
     stop_disable_service_safely netfilter-persistent
     stop_disable_service_safely iptables
-    remove iptables-persistent netfilter-persistent iptables-services
+    remove iptables-persistent netfilter-persistent iptables-services || return 1
     rm -rf /etc/iptables
     echo "已彻底删除 iptables-persistent/netfilter-persistent 和 /etc/iptables"
   }
@@ -363,14 +363,14 @@ EOF
   remove_ufw_all() {
     ufw disable >/dev/null 2>&1 || true
     stop_disable_service_safely ufw
-    remove ufw
+    remove ufw || return 1
     rm -rf /etc/ufw /var/lib/ufw
     echo "已彻底删除 ufw、配置目录和状态目录"
   }
 
   remove_firewalld_all() {
     stop_disable_service_safely firewalld
-    remove firewalld
+    remove firewalld || return 1
     rm -rf /etc/firewalld
     echo "已彻底删除 firewalld 和 /etc/firewalld"
   }
@@ -913,7 +913,7 @@ EOF
 
   remove_bat_all() {
     remove_bat_config
-    remove bat batcat
+    remove bat batcat || return 1
     reload_bashrc_safely
     echo "已删除 bat 终端高亮配置，并尝试卸载 bat/batcat"
   }
@@ -978,7 +978,7 @@ EOF
   }
 
   remove_nexttrace_all() {
-    remove nexttrace
+    remove nexttrace || return 1
     if command -v apt >/dev/null 2>&1; then
       rm -f /etc/apt/keyrings/nexttrace.gpg /etc/apt/sources.list.d/nexttrace.sources
       apt update -y 2>/dev/null || true
@@ -1065,7 +1065,7 @@ EOF
     if [ -L /usr/local/bin/python ] && [ "$(readlink /usr/local/bin/python 2>/dev/null)" = "/etc/alternatives/daimon-python" ]; then
       rm -f /usr/local/bin/python
     fi
-    remove python3.12 python3.12-venv python3.12-dev
+    remove python3.12 python3.12-venv python3.12-dev || return 1
     if [ -f "$DAIMON_SCRIPT_DIR/python312-deadsnakes-added" ] && command -v add-apt-repository >/dev/null 2>&1; then
       add-apt-repository --remove -y ppa:deadsnakes/ppa 2>/dev/null || true
       rm -f "$DAIMON_SCRIPT_DIR/python312-deadsnakes-added"
@@ -1194,6 +1194,14 @@ PY
   remove_claude_code_all() {
     load_nvm_env
     npm uninstall -g @anthropic-ai/claude-code 2>/dev/null || true
+    # Native installer layout: a symlink in ~/.local/bin to versions in ~/.local/share/claude.
+    rm -f "$HOME/.local/bin/claude"
+    rm -rf "$HOME/.local/share/claude"
+    hash -r
+    if command -v claude >/dev/null 2>&1; then
+      echo "仍检测到 $(command -v claude)，未能卸载；~/.claude 配置已保留。" >&2
+      return 1
+    fi
     rm -rf "$HOME/.claude"
     rm -f "$HOME/.claude.json"
     reload_shell_configs_safely
@@ -1428,9 +1436,9 @@ EOF
       ctrld) remove_ctrld_config; reload_bashrc_safely; echo "已删除 Ctrl+D 绑定" ;;
       starship) remove_starship_all ;;
       bat) remove_bat_all ;;
-      btop) remove btop; rm -rf "$HOME/.config/btop" ;;
+      btop) remove btop && rm -rf "$HOME/.config/btop" ;;
       yazi) remove_yazi_all ;;
-      htop) remove htop; rm -rf "$HOME/.config/htop" "$HOME/.htoprc" ;;
+      htop) remove htop && rm -rf "$HOME/.config/htop" "$HOME/.htoprc" ;;
       ripgrep) remove ripgrep ;;
       fd) remove_fd_alias; remove fd-find ;;
       fzf) remove_fzf_all ;;

@@ -61,7 +61,7 @@ ufw_manager() {
 					ufw --force enable && ufw status
 				fi
 				;;
-			2) root_use; ufw disable 2>/dev/null || true; remove ufw; rm -rf /etc/ufw /var/lib/ufw ;;
+			2) root_use; ufw disable 2>/dev/null || true; remove ufw && rm -rf /etc/ufw /var/lib/ufw ;;
 			3) root_use; read -e -p "请输入要开放的端口/协议: " port_rule || return 1; [ -n "$port_rule" ] && ufw allow "$port_rule"; ufw status numbered ;;
 			4) root_use; read -e -p "请输入要删除的端口/协议: " port_rule || return 1; ufw_delete_allow_safe "$port_rule" && ufw status numbered ;;
 			0) return ;;

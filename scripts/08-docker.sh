@@ -338,7 +338,12 @@ docker_uninstall_environment() {
 		docker network prune -f || true
 		docker volume prune -f || true
 	fi
-	remove docker docker-compose docker-ce docker-ce-cli containerd.io || return 1
+	remove docker docker.io docker-compose docker-ce docker-ce-cli containerd.io || return 1
+	hash -r
+	if command -v dockerd >/dev/null 2>&1; then
+		echo "Docker 引擎仍在（$(command -v dockerd)），未删除 /var/lib/docker 等数据目录。" >&2
+		return 1
+	fi
 	rm -f /etc/docker/daemon.json /etc/apt/sources.list.d/docker.list /etc/apt/sources.list.d/docker.sources \
 		/etc/apt/keyrings/docker.asc /etc/apt/keyrings/docker.gpg
 	rm -rf /etc/docker /var/lib/docker /var/lib/containerd
@@ -373,44 +378,54 @@ while true; do
 		1)
 			read -e -p "请输入创建命令: " dockername || return 1
 			$dockername
+			break_end
 			;;
 		2)
 			read -e -p "请输入容器名（多个容器名请用空格分隔）: " dockername || return 1
 			docker start $dockername
+			break_end
 			;;
 		3)
 			read -e -p "请输入容器名（多个容器名请用空格分隔）: " dockername || return 1
 			docker stop $dockername
+			break_end
 			;;
 		4)
 			read -e -p "请输入容器名（多个容器名请用空格分隔）: " dockername || return 1
 			docker rm -f $dockername
+			break_end
 			;;
 		5)
 			read -e -p "请输入容器名（多个容器名请用空格分隔）: " dockername || return 1
 			docker restart $dockername
+			break_end
 			;;
 		6)
 			docker start $(docker ps -a -q)
+			break_end
 			;;
 		7)
 			docker stop $(docker ps -q)
+			break_end
 			;;
 		8)
 			read -e -p "$(echo -e "${gl_hong}注意: ${gl_bai}确定删除所有容器吗？(Y/N): ")" choice || return 1
 			case "$choice" in
 			  [Yy])
 			    docker rm -f $(docker ps -a -q)
+			    break_end
 			    ;;
 			  [Nn])
 			    ;;
 			  *)
 				echo "无效的选择，请输入 Y 或 N。"
+				false; break_end
 				;;
 			esac
 			;;
 		9)
 			docker restart $(docker ps -q)
+			break_end
 			;;
 		11)
 			read -e -p "请输入容器名: " dockername || return 1
@@ -447,18 +462,24 @@ while true; do
 		15)
 			read -e -p "请输入容器名: " docker_name || return 1
 			ip_address
-			clear_container_rules "$docker_name" "$ipv4_address"
-			local docker_port=$(docker port $docker_name | awk -F'[:]' '/->/ {print $NF}' | uniq)
-			check_docker_app_ip
+			if clear_container_rules "$docker_name" "$ipv4_address"; then
+				local docker_port=$(docker port $docker_name | awk -F'[:]' '/->/ {print $NF}' | uniq)
+				check_docker_app_ip
+			else
+				false
+			fi
 			break_end
 			;;
 
 		16)
 			read -e -p "请输入容器名: " docker_name || return 1
 			ip_address
-			block_container_port "$docker_name" "$ipv4_address"
-			local docker_port=$(docker port $docker_name | awk -F'[:]' '/->/ {print $NF}' | uniq)
-			check_docker_app_ip
+			if block_container_port "$docker_name" "$ipv4_address"; then
+				local docker_port=$(docker port $docker_name | awk -F'[:]' '/->/ {print $NF}' | uniq)
+				check_docker_app_ip
+			else
+				false
+			fi
 			break_end
 			;;
 
@@ -473,6 +494,7 @@ done
 }
 
 docker_image() {
+local failed
 while true; do
 	clear
 	echo "Docker镜像列表"
@@ -489,34 +511,42 @@ while true; do
 	case $sub_choice in
 		1)
 			read -e -p "请输入镜像名（多个镜像名请用空格分隔）: " imagenames || return 1
+			failed=0
 			for name in $imagenames; do
 				echo -e "${gl_kjlan}正在获取镜像: $name${gl_bai}"
-				docker pull $name
+				docker pull $name || failed=1
 			done
+			(exit "$failed"); break_end
 			;;
 		2)
 			read -e -p "请输入镜像名（多个镜像名请用空格分隔）: " imagenames || return 1
+			failed=0
 			for name in $imagenames; do
 				echo -e "${gl_kjlan}正在更新镜像: $name${gl_bai}"
-				docker pull $name
+				docker pull $name || failed=1
 			done
+			(exit "$failed"); break_end
 			;;
 		3)
 			read -e -p "请输入镜像名（多个镜像名请用空格分隔）: " imagenames || return 1
+			failed=0
 			for name in $imagenames; do
-				docker rmi -f $name
+				docker rmi -f $name || failed=1
 			done
+			(exit "$failed"); break_end
 			;;
 		4)
 			read -e -p "$(echo -e "${gl_hong}注意: ${gl_bai}确定删除所有镜像吗？(Y/N): ")" choice || return 1
 			case "$choice" in
 			  [Yy])
 				docker rmi -f $(docker images -q)
+				break_end
 				;;
 			  [Nn])
 				;;
 			  *)
 				echo "无效的选择，请输入 Y 或 N。"
+				false; break_end
 				;;
 			esac
 			;;
@@ -540,14 +570,50 @@ docker_ipv6_off() {
 	docker_daemon_json_merge 'del(.["fixed-cidr-v6"]) | .ipv6 = false'
 }
 
-save_iptables_rules() {
-	mkdir -p /etc/iptables
-	touch /etc/iptables/rules.v4
-	iptables-save > /etc/iptables/rules.v4
-	check_crontab_installed || return 1
-	crontab -l | grep -v 'iptables-restore' | crontab - > /dev/null 2>&1
-	(crontab -l ; echo '@reboot iptables-restore < /etc/iptables/rules.v4') | crontab - > /dev/null 2>&1
+# One line per published port: "tcp 8080". Needs a running container.
+docker_published_ports() {
+	docker port "$1" | awk -F ' -> ' 'NF == 2 {split($1, from, "/"); n = split($2, to, ":"); print from[2], to[n]}' | sort -u
+}
 
+# Rules match the published port (conntrack original destination), not the container
+# address, so they survive restarts and work for containers on several networks.
+docker_port_rule() {
+	local action="$1" proto="$2" port="$3" allowed_ip="${4:-}"
+	local -a rule=(-p "$proto")
+	[ -z "$allowed_ip" ] || rule+=(-s "$allowed_ip")
+	rule+=(-m conntrack --ctstate DNAT --ctorigdstport "$port" --ctdir ORIGINAL -m comment --comment daimon-port -j)
+	if [ -n "$allowed_ip" ]; then rule+=(ACCEPT); else rule+=(DROP); fi
+	if [ "$action" = add ]; then
+		iptables -w -C DOCKER-USER "${rule[@]}" >/dev/null 2>&1 || iptables -w -I DOCKER-USER "${rule[@]}"
+	else
+		while iptables -w -C DOCKER-USER "${rule[@]}" >/dev/null 2>&1; do iptables -w -D DOCKER-USER "${rule[@]}" || return 1; done
+	fi
+}
+
+# Only our own DOCKER-USER rules are kept for the next boot. Earlier versions saved the
+# whole firewall and restored that snapshot over UFW at every boot.
+docker_port_rules_save() {
+	local file="$DAIMON_SCRIPT_DIR/docker-port-rules.sh" old='@reboot iptables-restore < /etc/iptables/rules.v4' rules current next
+	rules=$(iptables -w -S DOCKER-USER | grep -E -- '--comment "?daimon-port"?( |$)' | sed 's/^-A DOCKER-USER //; s/"//g' | tac)
+	if [ -n "$rules" ]; then
+		mkdir -p "$DAIMON_SCRIPT_DIR" && {
+			printf '%s\n' '#!/bin/bash' '# Docker 管理 → 关闭容器端口访问：开机后重新写入规则' \
+				'PATH=/usr/sbin:/usr/bin:/sbin:/bin' 'iptables -w -N DOCKER-USER 2>/dev/null' \
+				'while read -r rule; do' '	iptables -w -C DOCKER-USER $rule >/dev/null 2>&1 || iptables -w -I DOCKER-USER $rule' \
+				"done <<'RULES'" "$rules" RULES
+		} > "$file" && chmod 700 "$file" || return 1
+		check_crontab_installed || return 1
+	else
+		rm -f -- "$file"
+	fi
+	current=$(rsync_cron_read) || return 1
+	next=$(printf '%s\n' "$current" | grep -vxF -- "$old" | grep -vF -- "$file")
+	[ -z "$rules" ] || next+="${next:+$'\n'}@reboot /bin/bash $file"
+	[ "$current" != "$next" ] || return 0
+	printf '%s\n' "$next" | crontab - || return 1
+	if printf '%s\n' "$current" | grep -qxF -- "$old"; then
+		echo "已移除旧版“开机恢复整套防火墙规则”任务；以前关闭过端口的其他容器请重新执行一次关闭。"
+	fi
 }
 
 check_docker_app_ip() {
@@ -580,116 +646,42 @@ done
 }
 
 block_container_port() {
-	local container_name_or_id=$1
-	local allowed_ip=$2
-
-	# 获取容器的 IP 地址
-	local container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name_or_id")
-
-	if [ -z "$container_ip" ]; then
-		return 1
-	fi
-
+	local container="$1" allowed_ip="$2" ports proto port
 	daimon_require_cmd iptables || return 1
-
-
-	# 检查并封禁其他所有 IP
-	if ! iptables -C DOCKER-USER -p tcp -d "$container_ip" -j DROP &>/dev/null; then
-		iptables -I DOCKER-USER -p tcp -d "$container_ip" -j DROP
-	fi
-
-	# 检查并放行指定 IP
-	if ! iptables -C DOCKER-USER -p tcp -s "$allowed_ip" -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -I DOCKER-USER -p tcp -s "$allowed_ip" -d "$container_ip" -j ACCEPT
-	fi
-
-	# 检查并放行本地网络 127.0.0.0/8
-	if ! iptables -C DOCKER-USER -p tcp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -I DOCKER-USER -p tcp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT
-	fi
-
-
-
-	# 检查并封禁其他所有 IP
-	if ! iptables -C DOCKER-USER -p udp -d "$container_ip" -j DROP &>/dev/null; then
-		iptables -I DOCKER-USER -p udp -d "$container_ip" -j DROP
-	fi
-
-	# 检查并放行指定 IP
-	if ! iptables -C DOCKER-USER -p udp -s "$allowed_ip" -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -I DOCKER-USER -p udp -s "$allowed_ip" -d "$container_ip" -j ACCEPT
-	fi
-
-	# 检查并放行本地网络 127.0.0.0/8
-	if ! iptables -C DOCKER-USER -p udp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -I DOCKER-USER -p udp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT
-	fi
-
-	if ! iptables -C DOCKER-USER -m state --state ESTABLISHED,RELATED -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -I DOCKER-USER -m state --state ESTABLISHED,RELATED -d "$container_ip" -j ACCEPT
-	fi
-
-
+	ports=$(docker_published_ports "$container")
+	[ -n "$ports" ] || { echo "容器 $container 不存在、未运行或没有发布端口，未修改防火墙。" >&2; return 1; }
+	iptables -w -nL DOCKER-USER >/dev/null 2>&1 || { echo "未找到 Docker 防火墙链 DOCKER-USER，未修改防火墙。" >&2; return 1; }
+	while read -r proto port; do
+		docker_port_rule add "$proto" "$port" &&
+			{ [ -z "$allowed_ip" ] || docker_port_rule add "$proto" "$port" "$allowed_ip"; } ||
+			{ echo "端口 $port/$proto 的防火墙规则写入失败。" >&2; return 1; }
+	done <<< "$ports"
+	docker_port_rules_save || { echo "规则已生效，但未能设置开机恢复，重启后会失效。" >&2; return 1; }
 	echo "已阻止IP+端口访问该服务"
-	save_iptables_rules
 }
 
 clear_container_rules() {
-	local container_name_or_id=$1
-	local allowed_ip=$2
-
-	# 获取容器的 IP 地址
-	local container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name_or_id")
-
-	if [ -z "$container_ip" ]; then
-		return 1
-	fi
-
+	local container="$1" allowed_ip="$2" ports proto port ip source
 	daimon_require_cmd iptables || return 1
-
-
-	# 清除封禁其他所有 IP 的规则
-	if iptables -C DOCKER-USER -p tcp -d "$container_ip" -j DROP &>/dev/null; then
-		iptables -D DOCKER-USER -p tcp -d "$container_ip" -j DROP
-	fi
-
-	# 清除放行指定 IP 的规则
-	if iptables -C DOCKER-USER -p tcp -s "$allowed_ip" -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -D DOCKER-USER -p tcp -s "$allowed_ip" -d "$container_ip" -j ACCEPT
-	fi
-
-	# 清除放行本地网络 127.0.0.0/8 的规则
-	if iptables -C DOCKER-USER -p tcp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -D DOCKER-USER -p tcp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT
-	fi
-
-
-
-
-
-	# 清除封禁其他所有 IP 的规则
-	if iptables -C DOCKER-USER -p udp -d "$container_ip" -j DROP &>/dev/null; then
-		iptables -D DOCKER-USER -p udp -d "$container_ip" -j DROP
-	fi
-
-	# 清除放行指定 IP 的规则
-	if iptables -C DOCKER-USER -p udp -s "$allowed_ip" -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -D DOCKER-USER -p udp -s "$allowed_ip" -d "$container_ip" -j ACCEPT
-	fi
-
-	# 清除放行本地网络 127.0.0.0/8 的规则
-	if iptables -C DOCKER-USER -p udp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -D DOCKER-USER -p udp -s 127.0.0.0/8 -d "$container_ip" -j ACCEPT
-	fi
-
-
-	if iptables -C DOCKER-USER -m state --state ESTABLISHED,RELATED -d "$container_ip" -j ACCEPT &>/dev/null; then
-		iptables -D DOCKER-USER -m state --state ESTABLISHED,RELATED -d "$container_ip" -j ACCEPT
-	fi
-
-
+	ports=$(docker_published_ports "$container")
+	[ -n "$ports" ] || { echo "容器 $container 不存在、未运行或没有发布端口，未修改防火墙。" >&2; return 1; }
+	while read -r proto port; do
+		docker_port_rule delete "$proto" "$port" &&
+			{ [ -z "$allowed_ip" ] || docker_port_rule delete "$proto" "$port" "$allowed_ip"; } ||
+			{ echo "端口 $port/$proto 的防火墙规则删除失败。" >&2; return 1; }
+	done <<< "$ports"
+	# Rules written by earlier versions matched the container address.
+	for ip in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$container"); do
+		for proto in tcp udp; do
+			iptables -w -D DOCKER-USER -p "$proto" -d "$ip" -j DROP 2>/dev/null
+			for source in $allowed_ip 127.0.0.0/8; do
+				iptables -w -D DOCKER-USER -p "$proto" -s "$source" -d "$ip" -j ACCEPT 2>/dev/null
+			done
+		done
+		iptables -w -D DOCKER-USER -m state --state ESTABLISHED,RELATED -d "$ip" -j ACCEPT 2>/dev/null
+	done
+	docker_port_rules_save || { echo "规则已删除，但开机恢复任务更新失败。" >&2; return 1; }
 	echo "已允许IP+端口访问该服务"
-	save_iptables_rules
 }
 
 kj_ssh_validate_host() {
@@ -2041,6 +2033,7 @@ docker_compose_auto_update_manager() {
 }
 
 linux_docker() {
+	local failed
 
 	while true; do
 	  clear
@@ -2160,28 +2153,34 @@ linux_docker() {
 					  1)
 						  read -e -p "设置新网络名: " dockernetwork || return 1
 						  docker network create $dockernetwork
+						  break_end
 						  ;;
 					  2)
 						  read -e -p "加入网络名: " dockernetwork || return 1
 						  read -e -p "那些容器加入该网络（多个容器名请用空格分隔）: " dockernames || return 1
 
+						  failed=0
 						  for dockername in $dockernames; do
-							  docker network connect $dockernetwork $dockername
+							  docker network connect $dockernetwork $dockername || failed=1
 						  done
+						  (exit "$failed"); break_end
 						  ;;
 					  3)
 						  read -e -p "退出网络名: " dockernetwork || return 1
 						  read -e -p "那些容器退出该网络（多个容器名请用空格分隔）: " dockernames || return 1
 
+						  failed=0
 						  for dockername in $dockernames; do
-							  docker network disconnect $dockernetwork $dockername
+							  docker network disconnect $dockernetwork $dockername || failed=1
 						  done
+						  (exit "$failed"); break_end
 
 						  ;;
 
 					  4)
 						  read -e -p "请输入要删除的网络名: " dockernetwork || return 1
 						  docker network rm $dockernetwork
+						  break_end
 						  ;;
 
 					  0)
@@ -2214,14 +2213,17 @@ linux_docker() {
 					  1)
 						  read -e -p "设置新卷名: " dockerjuan || return 1
 						  docker volume create $dockerjuan
+						  break_end
 
 						  ;;
 					  2)
 						  read -e -p "输入删除卷名（多个卷名请用空格分隔）: " dockerjuans || return 1
 
+						  failed=0
 						  for dockerjuan in $dockerjuans; do
-							  docker volume rm $dockerjuan
+							  docker volume rm $dockerjuan || failed=1
 						  done
+						  (exit "$failed"); break_end
 
 						  ;;
 
@@ -2230,11 +2232,13 @@ linux_docker() {
 						  case "$choice" in
 							[Yy])
 							  docker volume prune -f
+							  break_end
 							  ;;
 							[Nn])
 							  ;;
 							*)
 							  echo "无效的选择，请输入 Y 或 N。"
+							  false; break_end
 							  ;;
 						  esac
 						  ;;
@@ -2274,7 +2278,7 @@ linux_docker() {
 
 
 		  10)
-			  docker_compose_auto_update_manager
+			  docker_compose_auto_update_manager || break_end
 			  continue
 			  ;;
 
@@ -2301,7 +2305,7 @@ linux_docker() {
 			  read -e -p "$(echo -e "${gl_hong}注意: ${gl_bai}确定卸载docker环境吗？(Y/N): ")" choice || return 1
 			  case "$choice" in
 				[Yy])
-				  docker_uninstall_environment || return 1
+				  docker_uninstall_environment
 				  ;;
 				[Nn])
 				  ;;

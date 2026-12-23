@@ -488,6 +488,11 @@ show_existing_nginx_and_certs() {
     echo "---"
 }
 
+# True when the directory holds a certificate that was issued for other domains only.
+nginx_domain_cert_dir_taken() {
+    openssl x509 -in "$1/fullchain.pem" -noout -checkhost "$2" 2>/dev/null | grep -q 'does NOT match'
+}
+
 nginx_domain_cert_dir_for_domain() {
     local domain="$1" conf cert_path
     for conf in /etc/nginx/sites-available/* /etc/nginx/conf.d/*.conf; do
@@ -495,11 +500,18 @@ nginx_domain_cert_dir_for_domain() {
         nginx_domain_config_matches "$domain" "$conf" || continue
         cert_path=$(awk '$1 == "ssl_certificate" { gsub(/;/, "", $2); print $2; exit }' "$conf")
         case "$cert_path" in
-            /root/domain/*/fullchain.pem) dirname "$cert_path"; return 0 ;;
+            /root/domain/*/fullchain.pem)
+                nginx_domain_cert_dir_taken "${cert_path%/*}" "$domain" && continue
+                dirname "$cert_path"; return 0 ;;
         esac
     done
-    # Keep the certificate layout compatible with cert_nginx.sh: /root/domain/<first-label>.
-    printf '/root/domain/%s\n' "${domain%%.*}"
+    # Layout: /root/domain/<first-label>, or the full domain when another domain's
+    # certificate already occupies that directory (www.a.com and www.b.com).
+    if [ -s "/root/domain/$domain/fullchain.pem" ] || nginx_domain_cert_dir_taken "/root/domain/${domain%%.*}" "$domain"; then
+        printf '/root/domain/%s\n' "$domain"
+    else
+        printf '/root/domain/%s\n' "${domain%%.*}"
+    fi
 }
 
 cleanup_nginx_and_cert() {
@@ -1206,7 +1218,7 @@ config_nginx() {
     local DOMAIN="$1"
     local NGINX_NAME="$2"
     local PORT="$3"
-    local CERT_DIR
+    local CERT_DIR staged previous="" was_enabled=false answer
 
     validate_domain "$DOMAIN" || { echo -e "${RED}域名格式不正确${NC}"; return 1; }
     validate_name "$NGINX_NAME" || { echo -e "${RED}配置名只能包含字母、数字、点、下划线和连字符${NC}"; return 1; }
@@ -1227,7 +1239,17 @@ config_nginx() {
 
     NGINX_CONF="/etc/nginx/sites-available/$NGINX_NAME"
 
-    cat > "$NGINX_CONF" << EOF || return 1
+    if [ -e "$NGINX_CONF" ]; then
+        echo -e "${YELLOW}同名站点配置已存在: $NGINX_CONF${NC}"
+        grep -E '^[[:space:]]*(server_name|proxy_pass|root)[[:space:]]' "$NGINX_CONF" | sort -u || true
+        read -p "确认用新配置覆盖？[y/N]: " answer || return 1
+        [[ "$answer" =~ ^[Yy]$ ]] || { echo "已取消，原配置未修改。"; return 0; }
+        previous=$(mktemp) && cp -p "$NGINX_CONF" "$previous" || return 1
+    fi
+    if [ -e "/etc/nginx/sites-enabled/$NGINX_NAME" ] || [ -L "/etc/nginx/sites-enabled/$NGINX_NAME" ]; then was_enabled=true; fi
+
+    staged=$(mktemp) || return 1
+    cat > "$staged" << EOF || return 1
 server {
     listen 80;
     server_name $DOMAIN;
@@ -1265,9 +1287,8 @@ server {
 }
 EOF
 
-    ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/ || return 1
-
-    if nginx -t; then
+    if cat "$staged" > "$NGINX_CONF" && ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/ && nginx -t; then
+        rm -f "$staged" "$previous"
         systemctl reload nginx || return 1
         echo -e "${GREEN}=========================================${NC}"
         echo -e "${GREEN}nginx 配置成功！${NC}"
@@ -1277,8 +1298,15 @@ EOF
         echo -e "${GREEN}=========================================${NC}"
         systemctl status nginx --no-pager
     else
-        echo -e "${RED}nginx 配置检测失败${NC}"
-        rm -f "$NGINX_CONF" "/etc/nginx/sites-enabled/$NGINX_NAME"
+        [ "$was_enabled" = true ] || rm -f "/etc/nginx/sites-enabled/$NGINX_NAME"
+        if [ -n "$previous" ]; then
+            cat "$previous" > "$NGINX_CONF" || { echo -e "${RED}原配置恢复失败，内容保留在 $previous${NC}"; return 1; }
+            echo -e "${RED}nginx 配置检测失败，已恢复原配置${NC}"
+        else
+            rm -f "$NGINX_CONF"
+            echo -e "${RED}nginx 配置检测失败${NC}"
+        fi
+        rm -f "$staged" "$previous"
         return 1
     fi
 }
@@ -1391,6 +1419,17 @@ show_menu() {
     echo -e "${GREEN}=========================================${NC}"
 }
 
+# A failed operation returns to the menu instead of ending the script; set -e still
+# applies inside the operation, which "operation || true" would switch off.
+nginx_menu_run() {
+    local rc
+    set +e
+    ( set -e; "$@" )
+    rc=$?
+    set -e
+    [ "$rc" -eq 0 ] || echo -e "${RED}操作未完成，请查看上方输出${NC}"
+}
+
 while true; do
     show_menu
     read -p "请选择操作 [0-13]: " ACTION
@@ -1406,24 +1445,24 @@ while true; do
 
             ISSUE_METHOD=""
             if issue_cert "$DOMAIN"; then
-                restart_nginx_if_needed
+                nginx_menu_run restart_nginx_if_needed
                 if ! config_nginx "$DOMAIN" "$NGINX_NAME" "$PORT"; then
                     cleanup_failed_cert_request "$DOMAIN" "$NGINX_NAME"
                 fi
             else
-                restart_nginx_if_needed
+                nginx_menu_run restart_nginx_if_needed
                 cleanup_failed_cert_request "$DOMAIN" "$NGINX_NAME"
             fi
             ;;
         2)
-            remove_nginx_and_cert
+            nginx_menu_run remove_nginx_and_cert
             ;;
         3)
             read -p "请输入域名: " DOMAIN
             validate_domain "$DOMAIN" || { echo -e "${RED}域名格式不正确${NC}"; continue; }
             ISSUE_METHOD=""
             issue_cert "$DOMAIN" || true
-            restart_nginx_if_needed
+            nginx_menu_run restart_nginx_if_needed
             ;;
         4)
             remove_cert || true
@@ -1438,27 +1477,27 @@ while true; do
             validate_name "$NGINX_NAME" || { echo -e "${RED}配置名不合法${NC}"; continue; }
             read -p "请输入代理端口号: " PORT
             validate_port "$PORT" || { echo -e "${RED}端口号不合法${NC}"; continue; }
-            config_nginx "$DOMAIN" "$NGINX_NAME" "$PORT"
+            nginx_menu_run config_nginx "$DOMAIN" "$NGINX_NAME" "$PORT"
             ;;
         7)
-            remove_nginx_config
+            nginx_menu_run remove_nginx_config
             ;;
         8)
-            create_test_page
+            nginx_menu_run create_test_page
             ;;
         9)
-            remove_test_page
+            nginx_menu_run remove_test_page
             ;;
         10)
-            install_nginx
+            nginx_menu_run install_nginx
             nginx -v 2>&1 || true
             systemctl status nginx --no-pager 2>/dev/null || true
             ;;
         11)
-            backup_nginx_domain
+            nginx_menu_run backup_nginx_domain
             ;;
         12)
-            restore_nginx_domain
+            nginx_menu_run restore_nginx_domain
             ;;
         13)
             nginx_domain_migrate_existing_certs || true

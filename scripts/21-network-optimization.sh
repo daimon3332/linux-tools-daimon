@@ -447,8 +447,8 @@ daimon_tcp_tune_menu() {
 					1)
 						result=0; daimon_tcp_lab_menu_family tune || result=$?
 						[ "$result" != 2 ] || continue
-						[ "$result" = 0 ] || continue
-						daimon_tcp_lab_load || { echo "调优依赖或组件加载失败，未启动测速。"; continue; }
+						[ "$result" = 0 ] || { (exit "$result"); break_end; continue; }
+						daimon_tcp_lab_load || { echo "调优依赖或组件加载失败，未启动测速。"; false; break_end; continue; }
 						if [ "$DAIMON_TCP_LAB_CHOICE" = 4 ]; then
 							daimon_tcp_lab_run separate "$DAIMON_TCP_LAB_FAMILY"
 						else
@@ -467,8 +467,8 @@ daimon_tcp_tune_menu() {
 			3)
 				result=0; daimon_tcp_lab_menu_family test || result=$?
 				[ "$result" != 2 ] || continue
-				[ "$result" = 0 ] || continue
-				daimon_tcp_lab_load || { echo "测速依赖或组件加载失败，未启动测速。"; continue; }
+				[ "$result" = 0 ] || { (exit "$result"); break_end; continue; }
+				daimon_tcp_lab_load || { echo "测速依赖或组件加载失败，未启动测速。"; false; break_end; continue; }
 				daimon_tcp_lab_run test "$DAIMON_TCP_LAB_FAMILY"
 				;;
 			0) return ;;

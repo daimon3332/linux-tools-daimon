@@ -135,9 +135,9 @@ ssh_manager() {
 	KEY_DIR="$HOME/.ssh/ssh_manager_keys"
 
 	# 检查配置文件和密钥目录是否存在，如果不存在则创建
-	if [[ ! -f "$CONFIG_FILE" ]]; then
-		touch "$CONFIG_FILE"
-	fi
+	[ -f "$CONFIG_FILE" ] || touch "$CONFIG_FILE"
+	# Saved passwords are stored in it as typed.
+	chmod 600 "$CONFIG_FILE" || return 1
 
 	if [[ ! -d "$KEY_DIR" ]]; then
 		mkdir -p "$KEY_DIR"
@@ -162,6 +162,7 @@ ssh_manager() {
 			0) break ;;
 			*) echo "无效的选择，请重试。" ;;
 		esac
+		break_end
 	done
 }
 
@@ -1044,6 +1045,13 @@ ssh_config_manager() {
 		sshd -T 2>/dev/null | awk -v k="$key" '$1==k{print $2; found=1} END{if(!found) print "unknown"}'
 	}
 
+	# ssh_current_ports also counts the port of this session, which is stale after a change.
+	ssh_configured_ports() {
+		local ports
+		ports=$(sshd -T 2>/dev/null | awk '$1=="port" {print $2}' | sort -nu)
+		if [ -n "$ports" ]; then printf '%s\n' "$ports"; else ssh_current_ports; fi
+	}
+
 	ssh_add_public_key() (
 		local public_key="$1" staged
 		ssh_public_key_valid "$public_key" || { echo "公钥格式或内容无效，未写入。" >&2; return 1; }
@@ -1107,7 +1115,7 @@ ssh_config_manager() {
 		root_use
 		echo "SSH 配置"
 		echo "------------------------"
-		echo -e "当前 SSH 端口: ${gl_huang}$(ssh_current_ports | paste -sd, -)${gl_bai}"
+		echo -e "当前 SSH 端口: ${gl_huang}$(ssh_configured_ports | paste -sd, -)${gl_bai}"
 		echo -e "密码登录 PasswordAuthentication: ${gl_huang}$(ssh_auth_status passwordauthentication)${gl_bai}"
 		echo -e "密钥登录 PubkeyAuthentication: ${gl_huang}$(ssh_auth_status pubkeyauthentication)${gl_bai}"
 		echo "------------------------"
@@ -1185,12 +1193,10 @@ add_sshkey() {
 	chmod 700 "${HOME}"
 	mkdir -p "${HOME}/.ssh"
 	chmod 700 "${HOME}/.ssh"
-	touch "${HOME}/.ssh/authorized_keys"
 
 	ssh-keygen -t ed25519 -C "xxxx@gmail.com" -f "${HOME}/.ssh/sshkey" -N "" || return 1
 
-	cat "${HOME}/.ssh/sshkey.pub" >> "${HOME}/.ssh/authorized_keys" || return 1
-	chmod 600 "${HOME}/.ssh/authorized_keys" || return 1
+	ssh_import_key_file "${HOME}/.ssh/sshkey.pub" "$HOME" keys-only || return 1
 
 	ip_address
 	echo -e "私钥信息已生成，务必复制保存，可保存成 ${gl_huang}${ipv4_address}_ssh.key${gl_bai} 文件，用于以后的SSH登录"
@@ -1261,7 +1267,7 @@ kj_ssh_read_auth() {
 
 	case $auth_choice in
 		1)
-			read -s -p "请输入密码: " password_or_key || return 1
+			read -r -s -p "请输入密码: " password_or_key || return 1
 			echo
 			if [ -z "$password_or_key" ]; then
 				echo "错误: 密码不能为空。"
@@ -1287,8 +1293,7 @@ kj_ssh_read_auth() {
 			fi
 
 			mkdir -p "$(dirname "$key_file")"
-			echo -n "$password_or_key" > "$key_file"
-			chmod 600 "$key_file"
+			(umask 077; printf '%s' "$password_or_key" > "$key_file") && chmod 600 "$key_file" || return 1
 			KJ_SSH_AUTH_METHOD="key"
 			KJ_SSH_AUTH_SECRET="$key_file"
 			;;
@@ -1316,22 +1321,26 @@ add_connection() {
 	read -e -p "请输入连接名称: " name || return 1
 
 	kj_ssh_read_host_user_port "请输入IP地址: " "请输入用户名 (默认: root): " "请输入端口号 (默认: 22): " "root" "22"
-	if ! kj_ssh_read_auth "$KEY_DIR/$name.key"; then
-		return
-	fi
+	kj_ssh_read_auth "$KEY_DIR/$name.key" || return 1
 
-	echo "$name|$KJ_SSH_HOST|$KJ_SSH_USER|$KJ_SSH_PORT|$KJ_SSH_AUTH_SECRET" >> "$CONFIG_FILE"
+	printf '%s\n' "$name|$KJ_SSH_HOST|$KJ_SSH_USER|$KJ_SSH_PORT|$KJ_SSH_AUTH_SECRET" >> "$CONFIG_FILE" || return 1
 	echo "连接已保存!"
+}
+
+# Prints the saved connection with this number; anything but one existing number is refused.
+saved_connection() {
+	[[ "$1" =~ ^[1-9][0-9]{0,5}$ ]] && [ "$1" -le "$(wc -l < "$CONFIG_FILE")" ] || {
+		echo "错误：未找到对应的连接。" >&2
+		return 1
+	}
+	sed -n "${1}p" "$CONFIG_FILE"
 }
 
 delete_connection() {
 	read -e -p "请输入要删除的连接编号: " num || return 1
 
-	local connection=$(sed -n "${num}p" "$CONFIG_FILE")
-	if [[ -z "$connection" ]]; then
-		echo "错误：未找到对应的连接。"
-		return
-	fi
+	local connection
+	connection=$(saved_connection "$num") || return 1
 
 	IFS='|' read -r name ip user port password_or_key <<< "$connection"
 
@@ -1340,18 +1349,15 @@ delete_connection() {
 		rm -f "$password_or_key"
 	fi
 
-	sed -i "${num}d" "$CONFIG_FILE"
+	sed -i "${num}d" "$CONFIG_FILE" || return 1
 	echo "连接已删除!"
 }
 
 use_connection() {
 	read -e -p "请输入要使用的连接编号: " num || return 1
 
-	local connection=$(sed -n "${num}p" "$CONFIG_FILE")
-	if [[ -z "$connection" ]]; then
-		echo "错误：未找到对应的连接。"
-		return
-	fi
+	local connection
+	connection=$(saved_connection "$num") || return 1
 
 	IFS='|' read -r name ip user port password_or_key <<< "$connection"
 
@@ -1368,7 +1374,7 @@ use_connection() {
 	else
 		# 使用密码连接
 		daimon_require_cmd sshpass || return 1
-		sshpass -p "$password_or_key" ssh -o StrictHostKeyChecking=no -p "$port" "$user@$ip"
+		SSHPASS="$password_or_key" sshpass -e ssh -o StrictHostKeyChecking=no -p "$port" "$user@$ip"
 		if [[ $? -ne 0 ]]; then
 			echo "连接失败！请检查以下内容："
 			echo "1. 用户名和密码是否正确。"

@@ -688,6 +688,7 @@ test_docker_uninstall_cleanup() {
     root_use() { :; }
     command() {
         if [ "${1:-}" = -v ] && [ "${2:-}" = docker ]; then return 0; fi
+        if [ "${1:-}" = -v ] && [ "${2:-}" = dockerd ]; then return 1; fi
         builtin command "$@"
     }
     docker() { :; }

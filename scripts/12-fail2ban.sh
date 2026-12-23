@@ -193,7 +193,7 @@ fail2ban_manager() {
 		root_use
 		fail2ban_service stop 2>/dev/null || true
 		fail2ban_service disable 2>/dev/null || true
-		remove fail2ban
+		remove fail2ban || return 1
 		rm -rf /etc/fail2ban /var/lib/fail2ban /var/log/fail2ban.log
 		echo "Fail2ban 已卸载，相关配置和状态目录已删除。"
 	}

@@ -17,7 +17,7 @@ def function(name):
 
 @unittest.skipUnless(os.name == 'posix', 'requires native Bash and Python cron parser')
 class InstallPreflight(unittest.TestCase):
-    def invoke(self, failure='', compound=False, preexisting=False):
+    def invoke(self, failure='', compound=False, preexisting=False, task='imagebed'):
         (ROOT / '.tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / '.tmp') as directory:
             work = Path(directory)
@@ -29,7 +29,7 @@ class InstallPreflight(unittest.TestCase):
             if preexisting:
                 (work / 'task.sh').write_text('original task\n')
                 (work / 'runner.sh').write_text('original runner\n')
-            body = '\n'.join(function(n) for n in ['crontab_sync_install_one', 'rsync_cron_read', 'server_retire_filter_cron']) + r'''
+            body = '\n'.join(function(n) for n in ['crontab_sync_user_script', 'crontab_sync_install_one', 'rsync_cron_read', 'server_retire_filter_cron']) + r'''
 root_use() { :; }
 rclone() { :; }
 rclone_require() { :; }
@@ -55,12 +55,12 @@ crontab() {
         fi
     fi
 }
-crontab_sync_install_one imagebed "$WORK/task.sh" "0 4 * * * /bin/bash $WORK/task.sh"
+crontab_sync_install_one "$TASK" "$WORK/task.sh" "0 4 * * * /bin/bash $WORK/task.sh"
 '''
             entry = work / 'entry.sh'
             entry.write_text(body)
             result = subprocess.run(['/bin/bash', str(entry)], capture_output=True, timeout=15,
-                                    env=dict(os.environ, WORK=str(work), FAILURE=failure))
+                                    env=dict(os.environ, WORK=str(work), FAILURE=failure, TASK=task))
             result.task_contents = (work / 'task.sh').read_text() if (work / 'task.sh').exists() else None
             result.runner_contents = (work / 'runner.sh').read_text() if (work / 'runner.sh').exists() else None
             result.pending = list(work.glob('.cron-install.*'))
@@ -117,6 +117,13 @@ crontab_sync_install_one imagebed "$WORK/task.sh" "0 4 * * * /bin/bash $WORK/tas
         result, changed, cron, _, keep, target = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(changed)
+        self.assertEqual(cron, keep + f'0 4 * * * /bin/bash {target}\n')
+
+    def test_user_script_is_scheduled_but_not_rewritten(self):
+        result, _, cron, _, keep, target = self.invoke(preexisting=True, task='custom')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.task_contents, 'original task\n')
+        self.assertEqual(result.runner_contents, 'changed\n')
         self.assertEqual(cron, keep + f'0 4 * * * /bin/bash {target}\n')
 
     def test_ambiguous_reference_before_script_mutation(self):

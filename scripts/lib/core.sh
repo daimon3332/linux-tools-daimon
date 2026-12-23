@@ -16,11 +16,11 @@ install() {
 			echo -e "${gl_kjlan}正在安装 $package...${gl_bai}"
 			if command -v dnf &>/dev/null; then
 				dnf makecache || return 1
-				dnf install -y epel-release || return 1
+				dnf install -y epel-release >/dev/null 2>&1 || true
 				dnf install -y "$package" || return 1
 			elif command -v yum &>/dev/null; then
 				yum makecache || return 1
-				yum install -y epel-release || return 1
+				yum install -y epel-release >/dev/null 2>&1 || true
 				yum install -y "$package" || return 1
 			elif command -v apt &>/dev/null; then
 				if [ "$apt_updated" -eq 0 ]; then
@@ -76,13 +76,36 @@ daimon_require_cmd() {
 	command -v "$tool" >/dev/null 2>&1 || { echo -e "${gl_hong}$package 已安装但仍找不到 $tool，操作未执行。${gl_bai}" >&2; return 1; }
 }
 
+package_installed() {
+	if command -v dnf &>/dev/null || command -v yum &>/dev/null; then
+		rpm -q "$1" >/dev/null 2>&1
+	elif command -v apt &>/dev/null; then
+		dpkg-query -W -f='${db:Status-Status}\n' "$1" 2>/dev/null | grep -qvx 'not-installed'
+	elif command -v apk &>/dev/null; then
+		apk info -e "$1" >/dev/null 2>&1
+	elif command -v pacman &>/dev/null; then
+		pacman -Q "$1" >/dev/null 2>&1
+	elif command -v zypper &>/dev/null; then
+		rpm -q "$1" >/dev/null 2>&1
+	elif command -v opkg &>/dev/null; then
+		opkg status "$1" 2>/dev/null | grep -q .
+	elif command -v pkg &>/dev/null; then
+		pkg info -e "$1" >/dev/null 2>&1
+	fi
+}
+
 remove() {
 	if [ $# -eq 0 ]; then
 		echo "未提供软件包参数!"
 		return 1
 	fi
 
+	local package failed=0
 	for package in "$@"; do
+		if ! package_installed "$package"; then
+			echo "$package 未安装，跳过。"
+			continue
+		fi
 		echo -e "${gl_kjlan}正在卸载 $package...${gl_bai}"
 		if command -v dnf &>/dev/null; then
 			dnf remove -y "$package"
@@ -103,9 +126,10 @@ remove() {
 		else
 			echo "未知的包管理器!"
 			return 1
-		fi
+		fi || { echo -e "${gl_hong}$package 卸载失败。${gl_bai}" >&2; failed=1; }
 	done
 	hash -r
+	return "$failed"
 }
 
 break_end() {

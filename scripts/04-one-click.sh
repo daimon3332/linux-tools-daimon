@@ -335,8 +335,8 @@ one_click_config_manager() {
 		echo "------------------------"
 		read -e -p "请输入你的选择（默认 1 配置全部）: " sub_choice || return 1
 		case "$sub_choice" in
-			""|1) one_click_config_run_all; continue ;;
-			9) one_click_config_run_all 9; continue ;;
+			""|1) one_click_config_run_all || break_end; continue ;;
+			9) one_click_config_run_all 9 || break_end; continue ;;
 			2|3|4|5|6|7|8|10) one_click_config_run_item "$sub_choice" || echo "配置项 $sub_choice 执行失败" ;;
 			0) return ;;
 			*) echo "无效的输入!" ;;

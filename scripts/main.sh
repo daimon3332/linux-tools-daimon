@@ -2,13 +2,16 @@
 
 kejilion_sh() {
 ssh_pending_confirm_prompt
-fail2ban_sync_after_confirm || true
-crontab_sync_upgrade_installed || echo 'ERROR: 已安装备份任务升级未完成，请检查 cronsync'
+local startup_failed=0
+fail2ban_sync_after_confirm || startup_failed=1
+crontab_sync_upgrade_installed || { echo 'ERROR: 已安装备份任务升级未完成，请检查 cronsync'; startup_failed=1; }
 crontab_sync_reconcile_legacy || true
 if [ -f "$DAIMON_CERT_HELPER_MARKER" ]; then
 	 rm -f "$DAIMON_CERT_HELPER_MARKER"
-	 DAIMON_UPDATE_CERT_HELPER_ONLY=1 ssl_nginx_manager
+	 DAIMON_UPDATE_CERT_HELPER_ONLY=1 ssl_nginx_manager || startup_failed=1
 fi
+# The menu clears the screen, so stop here for the errors above to be read.
+[ "$startup_failed" = 0 ] || { false; break_end; }
 while true; do
 clear
 echo -e "${gl_kjlan}"
@@ -64,9 +67,9 @@ case $choice in
   8) linux_docker; pause_after=false ;;
   9) ssh_config_manager; pause_after=false ;;
   10) ufw_manager; pause_after=false ;;
-  11) ssl_nginx_manager; pause_after=false ;;
+  11) ssl_nginx_manager || break_end; pause_after=false ;;
   12) fail2ban_manager; pause_after=false ;;
-  13) linux_bbr; pause_after=false ;;
+  13) linux_bbr || break_end; pause_after=false ;;
   14) warp_manager; pause_after=false ;;
   15) rclone_manager; pause_after=false ;;
   16) bitwarden_manager; pause_after=false ;;
@@ -75,7 +78,7 @@ case $choice in
   19) server_retire_menu; pause_after=false ;;
   20) debian_basics_menu; pause_after=false ;;
   21) daimon_tcp_tune_menu; pause_after=false ;;
-  00) kejilion_update; pause_after=false ;;
+  00) kejilion_update || break_end; pause_after=false ;;
   0) clear ; exit ;;
   *) echo "无效的输入!" ;;
 esac
@@ -142,7 +145,7 @@ case $1 in
 			"") sshkey_panel ;;
 			github) shift; fetch_github_ssh_keys "$1" ;;
 			http://*|https://*) fetch_remote_ssh_keys "$1" ;;
-			ssh-rsa*|ssh-ed25519*|ssh-ecdsa*) import_sshkey "$1" ;;
+			ssh-*|ecdsa-sha2-*|sk-*) import_sshkey "$1" ;;
 			*)
 				echo "错误：未知参数 '$1'"
 				echo "用法："

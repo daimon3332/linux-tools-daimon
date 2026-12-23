@@ -1,6 +1,6 @@
 # linux-tools-daimon 命令参考
 
-按菜单列出每个选项背后的核心命令（以 Debian/Ubuntu 为例）。缺少的命令由 `daimon_require_cmd` 自动安装并复检；失败的操作显示“操作失败（返回码 N）”。
+按菜单列出每个选项背后的核心命令（以 Debian/Ubuntu 为例）。
 
 ## 启动与更新
 
@@ -8,7 +8,6 @@
 |---|---|
 | 安装 / 启动 | `linux-toolbox.sh` → `package.py boot`：校验 `releases/<提交>` 的清单与 SHA256，输出模块和偏好后 `exec bash entry.sh` |
 | 00 脚本更新 | `package.py update master`：GitHub API 解析提交 → 下载该提交 tar 包（CN 先走代理）→ 校验 → 替换 `current` 链接和 `/usr/local/bin/d` → 保留最近 3 个版本 |
-| 并发 | 启动 / 查询用共享锁，更新 / 写偏好用独占锁，最长等待 120 秒 |
 | 国家判断 | `curl https://ipinfo.io/json`，结果缓存到 `/root/linux-daimon/.country`（24 小时，失败 1 小时） |
 
 ## 1–3 系统信息 / 更新 / 清理
@@ -80,8 +79,6 @@
 | ClaudeCode | 非 CN：`claude.ai/install.sh`；CN：`npm i -g @anthropic-ai/claude-code --registry=https://registry.npmmirror.com`；写 `~/.claude/settings.json`（已存在不覆盖） |
 | Codex | `npm i -g @openai/codex@latest`；写 `~/.codex/config.toml`（已存在不覆盖） |
 
-菜单状态检测会加载 `~/.local/bin`、`~/.bun/bin` 和 nvm 环境，不依赖启动 shell 的 PATH。
-
 ## 8 Docker 管理
 
 | 选项 | 核心命令 |
@@ -89,6 +86,7 @@
 | 1 安装 | 同一键配置 7 |
 | 2 状态 | `docker version` `docker ps -a` `docker images` `docker network ls` `docker volume ls` |
 | 3 容器 | `docker run` / `start` / `stop` / `rm` / `restart` / `exec -it` / `logs` |
+| 3 → 15 / 16 端口访问 | 在 `DOCKER-USER` 链按已发布端口删除 / 添加 DROP 规则（本机公网 IP 除外），写入 `daimon/docker-port-rules.sh` 并在开机时重新应用 |
 | 4 镜像 | `docker pull`（1 获取、2 更新）/ `docker rmi`（3 删除、4 全部删除） |
 | 5 网络 / 6 卷 | `docker network create/connect/disconnect/rm`、`docker volume create/rm/prune` |
 | 7 清理 | `docker system prune -af --volumes`（确认后） |
@@ -97,18 +95,23 @@
 | 10 Compose 自动更新 | 按项目生成 `docker-compose-update/compose_update_*.sh` 与错峰 cron；更新时 `docker compose pull` → 镜像变化才 `up -d --no-deps --no-build --wait`，失败恢复原镜像；已停止的服务不启动 |
 | 11 / 12 IPv6 | `.ipv6 = true`、`fixed-cidr-v6` 默认 `fd42:da10:6::/64` / 删除后 `.ipv6 = false`，同 8 提交 |
 | 19 备份 / 迁移 / 还原 | 备份：`STOP_BACKUP` → 停止所选项目 → `docker commit`/`save` + 挂载数据 → `/tmp/docker_backup_*` → 恢复运行；迁移：`rsync` 到目标主机；还原：`RESTORE` → 空目录 + 快照镜像 |
-| 20 卸载 | 确认后删除全部容器 → `apt purge docker docker-compose docker-ce docker-ce-cli containerd.io` → 删除 `/etc/docker` `/var/lib/docker` `/var/lib/containerd`（**镜像、卷数据一并删除**） |
+| 20 卸载 | 确认后删除全部容器 → `apt purge` 已安装的 Docker 软件包 → 确认引擎已移除后删除 `/etc/docker` `/var/lib/docker` `/var/lib/containerd`（**镜像、卷数据一并删除**） |
 
 ## 9 SSH 管理
 
-所有修改经 `ssh_transaction_apply`：候选配置 `sshd -t` 校验 → 启动 180 秒回滚定时器与开机恢复单元 → 原子写入 → `systemctl reload ssh` → 从新连接执行 `d ssh-confirm TOKEN`。选项 4 一键配置、选项 2 禁用密码、选项 3 开启密钥无需二次确认：重载后自动校验生效策略、root 公钥、SSH 端口响应和 UFW 规则，通过即生效，失败立即回滚。`ssh.socket` 启用时先确认切换为 `ssh.service`（`disable --now ssh.socket` → `daemon-reload` → `restart ssh.service`）。
+流程：`sshd -t` 校验 → 启动 180 秒回滚定时器与开机恢复单元 → 原子写入 → `systemctl reload ssh`，然后：
+
+- 一键配置、禁用密码、开启密钥：自动校验生效策略、root 公钥、端口响应和 UFW 规则，通过即生效，失败立即回滚。
+- 其他修改：从新连接执行 `d ssh-confirm TOKEN`，超时自动恢复。
+
+`ssh.socket` 启用时先询问，再切换为 `ssh.service`。
 
 | 选项 | 写入的配置 |
 |---|---|
 | 1 端口 | `Port <端口>`（UFW 启用时临时新增放行规则） |
 | 2 密码登录 | `PasswordAuthentication` / `KbdInteractiveAuthentication` / `PermitRootLogin` |
 | 3 密钥登录 | `PubkeyAuthentication`，可同时追加公钥 |
-| 4 安全配置 | 新端口 + 仅密钥 + `PermitRootLogin prohibit-password`；UFW 启用时联动放行 |
+| 4 一键配置 | 新端口 + 仅密钥 + `PermitRootLogin prohibit-password`；启用 UFW，放行新端口、关闭 22，并询问是否放行正在监听的其他端口 |
 | 5 公钥私钥 | 追加 / 删除 `authorized_keys` 行（删除走事务）；`ssh-keygen -t ed25519` 生成 / 删除私钥 |
 | 6 编辑配置 | `vim` 编辑 `/run` 下暂存副本，校验后走事务 |
 
@@ -125,14 +128,14 @@
 
 ## 11 Nginx + 域名
 
-由 `daimon/cert_nginx.sh` 执行：acme.sh 证书（HTTP webroot `/var/www/acme-challenge`、TLS-ALPN 443 或 DNS API 验证），证书位于 `/root/domain/<域名>`，续期脚本 `/root/linux-daimon/cert-renew.sh`（每天 03:00）。
+由 `daimon/cert_nginx.sh` 执行：acme.sh 证书（HTTP webroot `/var/www/acme-challenge`、TLS-ALPN 443 或 DNS API 验证），证书位于 `/root/domain/<域名首段>`（已被其他域名占用时用完整域名），续期脚本 `/root/linux-daimon/cert-renew.sh`（每天 03:00）。
 
 | 选项 | 核心命令 |
 |---|---|
 | 1 / 3 申请证书 | HTTP：`acme.sh --issue -w /var/www/acme-challenge`；TLS：`--alpn` 并以 pre/post hook 暂停 Nginx；DNS：`--dns dns_tencent / dns_cf / dns_ali / 其他` → `--install-cert` 到 `/root/domain` |
 | 2 / 4 / 7 删除 | 核查共享引用后删除证书 / 站点配置，`nginx -t` 失败回滚 |
 | 4 / 5 证书 | 按编号列出 / 移除，显示到期日、续期方式和申请未完成的记录 |
-| 6 配置 nginx | 生成反向代理站点 → `nginx -t` → `systemctl reload nginx` |
+| 6 配置 nginx | 生成反向代理站点（同名站点先确认，失败恢复原配置）→ `nginx -t` → `systemctl reload nginx` |
 | 8 / 9 测试页 | 创建 / 删除带归属标记的测试站点 |
 | 10 安装 | `apt install nginx` → `systemctl enable --now nginx` |
 | 11 / 12 备份恢复 | 每天打包 `sites-available`、`/root/domain` 和 `/root/.acme.sh`（续期记录、DNS 密钥）到 `backup/nginx-domain/auto_latest`；恢复时合并、重建 `sites-enabled`，并自动启用证书续期 |
@@ -163,6 +166,7 @@
 | 16-3 还原 | 下载并校验 ZIP → 隔离解密 → 校验 SQLite → 替换数据卷 |
 | 16-4 / 17 安装脚本 | 写 `backup-sh/<脚本>.sh` 并添加 cron：`* * * * * [ "$(TZ=Asia/Shanghai date +%H:%M)" = "HH:MM" ] && bash .rclone-runner.sh <类型> <脚本>` |
 | 17-5 立即 `/root` 备份 | 输入 `RUN_ROOT_BACKUP` → 冻结相关容器 → `rclone sync /root` 到 `qq3303338052@outlook:<名称>` → 校验 → 恢复容器 → 复制到 `kissska1:<名称>` |
+| 17 其他脚本 | 目录中自行放入的脚本只添加 cron，不改内容 |
 | 17-6 迁移旧脚本 | 输入 `MIGRATE` 后把 `Infini-cloud:` 替换为 `kissska1:` |
 
 ## 19 服务器退役

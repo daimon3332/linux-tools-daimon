@@ -10,11 +10,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/daimon3332/linux-tools-daimo
 bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon3332/linux-tools-daimon/master/linux-toolbox.sh)
 ```
 
-- 首次运行自动补齐 `python3`、`curl`，安装完整版本到 `/root/linux-daimon`，之后输入 `d` 启动。
-- 已安装后再次运行上面的安装命令，会先更新到最新版本再启动；输入 `d` 启动时不联网更新。
-- 主菜单 `00` 更新：解析最新提交 → 下载同一提交的完整包 → 校验文件清单、SHA256 和语法 → 原子切换；失败保留旧版本，只保留最近 3 个版本。
-- 国内（`ipinfo.io` 返回 `CN`，香港不算）自动走 GitHub 代理和国内镜像；国家结果缓存 24 小时，启动不联网。
-- 任何选项缺少依赖命令时自动安装并复检，安装失败会明确提示；缺少配置、凭据或运行中的服务时给出说明，不擅自安装大型组件。
+- 首次运行自动安装到 `/root/linux-daimon`，之后输入 `d` 启动，启动时不联网更新。
+- 更新用主菜单 `00`，或再次运行安装命令：下载并校验完整版本后切换，失败保留旧版本，最多保留最近 3 个版本。
+- 国内机器（`ipinfo.io` 返回 `CN`，不含香港）自动使用 GitHub 代理和国内镜像。
+- 缺少依赖命令时自动安装；缺少配置、凭据或运行中的服务时只给出说明。
 
 ## 快捷命令
 
@@ -104,12 +103,14 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 
 ### 使用要点
 
-- **SSH**：修改先写入候选配置并启动 180 秒回滚计时，必须从新连接执行 `d ssh-confirm TOKEN`，否则自动恢复。一键配置、禁用密码登录、开启密钥登录例外：自动验证通过后直接生效，不需要二次确认；脚本无法检测云安全组和你本地是否持有私钥，操作后请保留当前会话并新开连接测试。Ubuntu 22.10+ 默认的 `ssh.socket` 会在确认后切换为常规 `ssh.service`。安全配置只在 UFW 已启用时联动放行新端口；fail2ban 运行中不允许改端口。
-- **Docker 备份**（菜单 8-19）：输入 `STOP_BACKUP` 后停止所选容器（Compose 整个项目），保存镜像、可写层、挂载和配置到 `/tmp/docker_backup_*`，再恢复原运行状态；还原需要空目录并输入 `RESTORE`，同名资源拒绝。
-- **Compose 自动更新**（菜单 8-10）：按上海时间错峰拉取，镜像变化才重建并等待健康，失败恢复原镜像；已停止的服务不启动。
-- **迁移到新服务器**：rclone 菜单 4 恢复 `/root` 下所需目录 → 菜单 5 恢复 Nginx 和证书 → 菜单 6 启动 Compose 项目 → 自行切换 DNS 并验证。
-- **同步脚本**（菜单 17）：统一经 `.rclone-runner.sh` 运行，状态写入 `/var/cache/daimon/rclone-sync-status.tsv`，日志在 `/var/log/rclone`；`/root` 备份按服务器名同步 `qq3303338052@outlook:<名称>` → `kissska1:<名称>`，备份期间冻结相关容器。排除规则写入任务目录 `.root-backup.exclude`。
-- **网络优化**（菜单 21）：每次预算 20 GB；候选采用 A→B→A 对照并两次确认，无可靠收益保留原参数。“恢复调优前参数”回到菜单显示的快照时间点。测速端口 50280 保持放行，控制端口用后删除；云平台安全组需自行放行。
+- **SSH**：一键配置、禁用密码登录、开启密钥登录会自动验证并直接生效；改端口、开启密码、关闭密钥、删除公钥、编辑配置文件需在 180 秒内从新连接确认，否则自动恢复。脚本检测不到云安全组和你本地的私钥，操作后先保留当前会话，新开连接测试。
+- **远程连接管理**（`d ssh`）：保存的密码是明文，文件 `~/.ssh_connections` 仅 root 可读，建议使用密钥。
+- **Docker 端口访问**（菜单 8 → 3 → 15 / 16）：按已发布的端口放行或阻止 IPv4 访问，重启后自动恢复。
+- **Docker 备份**（菜单 8 → 19）：输入 `STOP_BACKUP` 后停止所选容器，备份到 `/tmp/docker_backup_*`，再恢复运行；还原需要空目录并输入 `RESTORE`，拒绝覆盖同名资源。
+- **Compose 自动更新**（菜单 8 → 10）：镜像变化才重建并等待健康，失败恢复原镜像；已停止的服务不启动。
+- **迁移到新服务器**：rclone 菜单 4 恢复 `/root` 目录 → 菜单 5 恢复 Nginx 和证书 → 菜单 6 启动 Compose 项目 → 自行切换 DNS。
+- **同步脚本**（菜单 17）：`/root` 备份按服务器名同步到 `qq3303338052@outlook:<名称>`，再复制到 `kissska1:<名称>`，期间冻结相关容器；排除规则写在任务目录的 `.root-backup.exclude`。目录里你自己的脚本只会加入定时任务，内容不变。
+- **网络优化**（菜单 21）：每次最多使用 20 GB 流量，无可靠收益时保留原参数；云安全组需放行 50280、50281。
 
 ## 第三方脚本引用
 
@@ -150,10 +151,10 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/daimon333
 | `/root/linux-daimon/tcp-tuning` | 网络调优快照与记录 |
 | `/root/domain` | 证书目录 |
 
-源码：`scripts/01-*.sh`～`21-*.sh` 对应一级菜单，`scripts/main.sh` 为主菜单与快捷命令，`scripts/lib` 为共享函数，`scripts/network` 为调优组件。修改前阅读 [CODING_GUIDELINES.md](./CODING_GUIDELINES.md)。
+源码结构见 [CODING_GUIDELINES.md](./CODING_GUIDELINES.md)。
 
 ## 风险提示
 
-本工具会修改 SSH、防火墙、Docker、Nginx、证书、Swap、DNS、sysctl 等系统配置。请只在自己有管理权限的服务器上使用，并提前备份重要数据。
+本工具会修改 SSH、防火墙、Docker、Nginx、证书等系统配置，只在自己管理的服务器上使用，并提前备份重要数据。
 
 MIT License，见 [LICENSE](../LICENSE)。
